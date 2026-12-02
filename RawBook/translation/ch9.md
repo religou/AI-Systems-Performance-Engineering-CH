@@ -18,7 +18,7 @@
 
 反之，算术强度很高（即每搬运一字节执行许多次 FLOPs）的核函数是计算受限的，因为它对 ALU 和 Tensor Core 的利用已接近峰值。这时，核函数的内存带宽占用就是次要问题了。
 
-目标始终是尽可能提高算术强度，即每传入/传出全局内存一字节数据，完成更多的计算工作（每字节 FLOPs）。提高算术强度的技术包括：用循环分块（loop tiling）复用数据、利用片上 L1/共享内存实现复用，以及把多个核函数融合为一个，避免中间结果写回全局内存。
+目标始终是尽可能提高算术强度，即每传入/传出全局内存一字节数据，完成更多的计算工作（每字节 FLOPs）。提高算术强度的技术包括：用 loop tiling 复用数据、利用片上 L1/共享内存实现复用，以及把多个核函数融合为一个，避免中间结果写回全局内存。
 
 > PyTorch 的 TorchInductor 等现代编译器框架会自动完成其中一部分优化，把计算保留在 GPU 上，减少片外内存流量，提高有效算术强度。不过，开发者有时仍需手动组合这些技术，或者编写自定义 CUDA 核函数，例如确保数据在被逐出缓存之前得到充分复用。
 
@@ -26,19 +26,19 @@
 
 请记住，并非每种工作负载都能轻松提高算术强度，这受算法特性的限制。不过，应当抓住一切改进算法、复用数据、融合操作和增大批大小的机会，在不改变算法结果（例如精度）的前提下提高算术强度。
 
-## 多级微分块与软件预取
+## 多级 microtiling 与软件预取
 
-如第 7 章所述，分块（tiling，又称 *chunking* 或 *blocking*）与数据复用是提高算术强度的有效手段。那一章演示了如何把 A 和 B 的一个小子矩阵（tile）载入共享内存，使从全局内存取回的每个字节都能以静态随机存取存储器（static random-access memory，SRAM）的速度参与多次乘加运算。
+如第 7 章所述，tiling（又称 *chunking* 或 *blocking*）与数据复用是提高算术强度的有效手段。那一章演示了如何把 A 和 B 的一个小子矩阵（tile）载入共享内存，使从全局内存取回的每个字节都能以静态随机存取存储器（static random-access memory，SRAM）的速度参与多次乘加运算。
 
-只要重构代码，让每个元素只加载一次却使用几十甚至几百次（例如分块），每字节 FLOPs 比率就会乘以复用因子（reuse factor）。例如，在典型的矩阵乘法中，A 和 B 的 32 × 32 tile 会为共享内存中的每个元素产生 1,024（1,024 = 32 × 32）次独立的乘法。与每次运算都直接从 DRAM 取每个元素相比，算术强度提高了。
+只要重构代码，让每个元素只加载一次却使用几十甚至几百次（例如 tiling），每字节 FLOPs 比率就会乘以复用因子（reuse factor）。例如，在典型的矩阵乘法中，A 和 B 的 32 × 32 tile 会为共享内存中的每个元素产生 1,024（1,024 = 32 × 32）次独立的乘法。与每次运算都直接从 DRAM 取每个元素相比，算术强度提高了。
 
-除了简单的共享内存分块，还可以用多级分块（multilevel tiling）进一步提高算术强度，暴露更多 ILP。具体做法是：把 tile 暂存到共享内存后，让每个线程用 float4、<half2> 等向量化类型把微分块（microtiles）载入寄存器，这样重复的运算完全在寄存器中进行。图 9-2 是多级分块的一个示例。
+除了简单的共享内存 tiling，还可以用多级 tiling 进一步提高算术强度，暴露更多 ILP。具体做法是：把 tile 暂存到共享内存后，让每个线程用 float4、<half2> 等向量化类型把 microtile 载入寄存器，这样重复的运算完全在寄存器中进行。图 9-2 是多级 tiling 的一个示例。
 
-![图 9-2. 全局内存（DRAM）、共享内存（SMEM）与寄存器之间的多级分块](../images/figure-9-2.png)
+![图 9-2. 全局内存（DRAM）、共享内存（SMEM）与寄存器之间的多级 tiling](../images/figure-9-2.png)
 
 这种 SM 内部的复用（register → SMEM → DRAM）减小了每一层级的工作集，并最大限度地减少了片外流量。和往常一样，填充共享内存时务必合并（coalesce）全局读取，并对共享数据做填充/交错（pad/swizzle），以避免内存 bank 冲突，第 7 章已经介绍过。
 
-在现代 GPU 上，这些内层循环的分块步骤通常由 MMA 片段 API（fragment APIs）完成：硬件用 tcgen05 等 Tensor Core 指令在共享内存和 Tensor Memory（TMEM）之间隐式搬运数据，TMEM 由编译器和库管理，并使用独立的 TMEM 地址空间。不过在实现某些算法并需要显式控制时，开发者仍然可以用 cp.async 或 TMA 手动把 tile 搬入共享内存。
+在现代 GPU 上，这些内层循环的 tiling 步骤通常由 MMA 片段 API（fragment APIs）完成：硬件用 tcgen05 等 Tensor Core 指令在共享内存和 Tensor Memory（TMEM）之间隐式搬运数据，TMEM 由编译器和库管理，并使用独立的 TMEM 地址空间。不过在实现某些算法并需要显式控制时，开发者仍然可以用 cp.async 或 TMA 手动把 tile 搬入共享内存。
 
 与此密切相关的一项技术是软件预取（software prefetching），通常以双缓冲（double buffering）的形式实现。例如，不必等当前 tile 的计算完成，就可以发起下一个 tile 的异步加载，把它读入共享内存，让 DRAM → 共享内存（SMEM）的传输与正在进行的算术运算重叠。精心设计的预取能显著减少停顿时间，提高吞吐量。其思路是让数据传输与计算重叠，使 ALU 不会因等待数据而空转。
 
@@ -48,9 +48,9 @@
 
 简而言之，从 DRAM 取来的每个字节在片上层级（寄存器或共享内存）复用的次数越多，算术强度就越高；算术强度越高，核函数就越接近计算受限区间。
 
-## 使用线程块簇进行分块
+## 使用线程块簇进行 tiling
 
-在现代 GPU 上，可以借助协作组（Cooperative Groups）中的 CUDA 线程块簇（thread block clusters，第 10 章讨论）扩展分块复用的思路。线程块簇允许多个线程块通过分布式共享内存（distributed shared memory，DSMEM）共享数据，如图 9-3 所示。
+在现代 GPU 上，可以借助协作组（Cooperative Groups）中的 CUDA 线程块簇（thread block clusters，第 10 章讨论）扩展 tiling 复用的思路。线程块簇允许多个线程块通过分布式共享内存（distributed shared memory，DSMEM）共享数据，如图 9-3 所示。
 
 ![图 9-3. 一个 CGA 内的多个 CTA（线程块）共享的 DSMEM](../images/figure-9-3.png)
 
@@ -60,7 +60,7 @@
 
 每个 tile 被划分到这四个线程块上，该 tile 的全局内存流量因此由整个簇分摊。tile 只取回一次，然后由四个线程块共同复用。
 
-在 2 × 2 的簇中，四个 CTA 通过多播复用同一份数据时，线程块簇最多可将全局内存流量降至原来的 1/4（4×）。此外，线程块簇减小了分母（即从全局内存搬运的字节数），从而提高每个 GPU 的算术强度。线程块簇有一种特殊形式，称为*线程块对*（thread block pairs），稍后在介绍 Tensor Core 分块时讨论。
+在 2 × 2 的簇中，四个 CTA 通过多播复用同一份数据时，线程块簇最多可将全局内存流量降至原来的 1/4（4×）。此外，线程块簇减小了分母（即从全局内存搬运的字节数），从而提高每个 GPU 的算术强度。线程块簇有一种特殊形式，称为*线程块对*（thread block pairs），稍后在介绍 Tensor Core tiling 时讨论。
 
 > 如果选用超出默认可移植上限（8 个 CTA）的不可移植簇尺寸，Blackwell 支持最多由 16 个线程块组成的线程块簇。启用方法是在核函数上设置 cudaFuncAttributeNonPortableClusterSizeAllowed 属性。更大的簇可以提高复用程度，但可能降低占用率，因此启用 16 之前请先剖析。这样可以支持更大的跨 SM tile，使数据复用最大化（16×），算术强度也以相近的倍数提高。
 
@@ -183,7 +183,7 @@ NVIDIA GPU 在硬件中实现了这种 2:4 结构化稀疏，每 16 个元素的
 
 > 稀疏带来的加速以保持模型精度为前提。实际工作中，剪枝后进行微调（fine-tune）或仔细校准（calibrate）很重要，这样才能把精度损失降到最低。
 
-应用稀疏之前，要先落实前面介绍的基础优化：合并所有全局加载、用分块复用数据，以及融合逐点操作以消除多余的内存往返。这些基础优化到位并经过验证后，结构化稀疏就能为推理带来进一步的加速。
+应用稀疏之前，要先落实前面介绍的基础优化：合并所有全局加载、用 tiling 复用数据，以及融合逐点操作以消除多余的内存往返。这些基础优化到位并经过验证后，结构化稀疏就能为推理带来进一步的加速。
 
 > 结构化稀疏通常适用于推理工作负载：训练期间，梯度无法从 2:4 稀疏中获益，而且在梯度更新中保持稀疏很复杂，因此建议将其用于已预先剪枝并校准过模型的部署场景。NVIDIA 的 2:4 稀疏 Tensor Core 特性主要用于推理，对训练的支持有限，且取决于模型和框架；使用之前，请先在自己的软件栈中验证支持情况。
 
@@ -199,9 +199,9 @@ NVIDIA GPU 在硬件中实现了这种 2:4 结构化稀疏，每 16 个元素的
 
 在 PyTorch 中，许多这样的思路会自动应用。如前所述，PyTorch 编译器（第 13 章和第 14 章讨论）可以自动融合一连串逐元素操作，甚至一些归约操作，并通过执行图层面的优化把数据保留在 GPU 上，尽可能复用。
 
-由于底层使用 cuDNN、cuBLAS 等优化库，用 torch.matmul 执行矩阵运算时，PyTorch 会自动完成分块并使用共享内存。此外，PyTorch 的 scaled_dot_product_attention (SPDA)（应为 SDPA）可能会根据张量的形状和 dtype 分派到 FlashAttention、memory-efficient 或 cuDNN 后端。要控制后端选择，可以使用 torch.nn.attention.sdpa_kernel(SDPBackend.FLASH_ATTENTION) 等方式。注重性能的开发者应当了解这些优化，并知道如何验证它们是否启用。
+由于底层使用 cuDNN、cuBLAS 等优化库，用 torch.matmul 执行矩阵运算时，PyTorch 会自动完成 tiling 并使用共享内存。此外，PyTorch 的 scaled_dot_product_attention (SPDA)（应为 SDPA）可能会根据张量的形状和 dtype 分派到 FlashAttention、memory-efficient 或 cuDNN 后端。要控制后端选择，可以使用 torch.nn.attention.sdpa_kernel(SDPBackend.FLASH_ATTENTION) 等方式。注重性能的开发者应当了解这些优化，并知道如何验证它们是否启用。
 
-需要指出，PyTorch 虽然能识别并编译大多数操作，但某些非标准操作或自定义 CUDA 操作可能无法融合。这时仍可能需要手动优化，例如融合、分块等。
+需要指出，PyTorch 虽然能识别并编译大多数操作，但某些非标准操作或自定义 CUDA 操作可能无法融合。这时仍可能需要手动优化，例如融合、tiling 等。
 
 > 编写 PyTorch 代码时，应优先使用融合操作和一次完成多项计算的优化库调用，而不是一长串单独的核函数启动。具体来说，就是使用 torch.nn.functional 中的激活函数或 torch.matmul 等高层操作，而不是在 Python 中编写许多细小的逐元素核函数。库会为这类高层操作调用高效的核函数，编译器也知道如何把它们与前后的操作高效融合。
 
@@ -298,7 +298,7 @@ void stage_ab_tiles(const float* __restrict__ globalA,
 }
 ```
 
-启动这个核函数时，将动态共享内存大小设置为 4 x tile_elems x sizeof(float)，以便在共享内存中为 A0、A1、B0、B1 分配空间。这种双缓冲模式确保某个分块一旦驻留在共享内存中，Tensor Core 就能立即开始处理；与此同时，cuda::memcpy_async 并行地把下一个分块取入共享内存。TMEM 为 Tensor Core 指令提供了片上数据缓冲区，共享内存提供了暂存空间，因此可以把 FP16、FP8 或 FP4 分块完全放在片上暂存和复用。只要流水线调优得当，分块与拷贝的大小设置合适，停顿就会更少。cuda::memcpy_async 能让从 HBM 到共享内存的传输与计算重叠，使核函数保持忙碌，有助于把访存延迟隐藏在计算背后。
+启动这个核函数时，将动态共享内存大小设置为 4 x tile_elems x sizeof(float)，以便在共享内存中为 A0、A1、B0、B1 分配空间。这种双缓冲模式确保某个 tile 一旦驻留在共享内存中，Tensor Core 就能立即开始处理；与此同时，cuda::memcpy_async 并行地把下一个 tile 取入共享内存。TMEM 为 Tensor Core 指令提供了片上数据缓冲区，共享内存提供了暂存空间，因此可以把 FP16、FP8 或 FP4 tile 完全放在片上暂存和复用。只要流水线调优得当，tile 与拷贝的大小设置合适，停顿就会更少。cuda::memcpy_async 能让从 HBM 到共享内存的传输与计算重叠，使核函数保持忙碌，有助于把访存延迟隐藏在计算背后。
 
 ### TF32 与自动混合精度（PyTorch）
 
@@ -326,7 +326,7 @@ with torch.amp.autocast("cuda", dtype=torch.bfloat16):
 
 ![图 9-7. 混合精度与矩阵乘加（MMA）](../images/figure-9-7.png)
 
-使用前文介绍的结构化稀疏或极低精度（FP8/FP4）时，务必保持足够大的批大小或分块粒度，让 TMEM 和 Tensor Core 满负荷运行。小批次会带来格式转换、稀疏索引处理、不规则内存访问模式等开销，削弱实际的加速效果。
+使用前文介绍的结构化稀疏或极低精度（FP8/FP4）时，务必保持足够大的批大小或 tile 粒度，让 TMEM 和 Tensor Core 满负荷运行。小批次会带来格式转换、稀疏索引处理、不规则内存访问模式等开销，削弱实际的加速效果。
 
 例如，使用 FP8 或 2:4 稀疏时，批大小为 1 可能几乎没有收益，因为固定开销没有被分摊；而批大小为 128 或 256 时，能充分利用 TMEM 流水线，达到接近峰值的吞吐量。
 
@@ -346,7 +346,7 @@ FP16 训练使用的 5 位指数位比 FP32 窄，因此如果不做损失缩放
 
 如果模型经过校准（calibrate）后能容忍精度下降，在受支持的硬件上，NVFP4 核函数的吞吐量可以远高于 FP32，但必须针对每个模型逐一验证精度。
 
-而且由于精度很低，每个 SM 的 256 KB TMEM 能容纳很大的 FP4 分块（例如 256 × 256），进一步提高了片上复用和性能。注意，所有从低精度到累加精度的转换都自动完成：核函数从 HBM 读取 FP4 输入，Tensor Core 执行 FP4 × FP4 乘法，MMA API 把结果累加到 BF16/FP16 或 FP32 累加器（accumulator）中。
+而且由于精度很低，每个 SM 的 256 KB TMEM 能容纳很大的 FP4 tile（例如 256 × 256），进一步提高了片上复用和性能。注意，所有从低精度到累加精度的转换都自动完成：核函数从 HBM 读取 FP4 输入，Tensor Core 执行 FP4 × FP4 乘法，MMA API 把结果累加到 BF16/FP16 或 FP32 累加器（accumulator）中。
 
 每降低一档精度，每字节的运算数就增加到原来的 2 倍或 4 倍，算术强度随之提高。借助 TMEM/TMA 让访存与计算重叠，这些低精度格式能把原本访存受限的核函数变成完全计算受限，充分发挥现代 GPU 上每块 GPU 数 PFLOPS 的 Tensor Core 引擎的能力。
 
@@ -366,13 +366,13 @@ INT8 权重每个元素只占一字节，而 FP32 占四字节，因此权重的
 
 > 截至本书写作时，PyTorch 的 INT8 量化支持由 TorchAO 和各厂商后端提供，量化模块使用专用的 INT8 核函数运行。用 cuBLASLt 或 CUTLASS 执行底层 INT8 GEMM，可以确保用上 Tensor Core。
 
-每当启动基于 Tensor Core 的核函数或 GEMM 库函数（如 CUTLASS）时，其实现都会自动通过共享内存和 TMEM 管理操作数的搬移，让 Tensor Core 始终有待处理的分块。（注意，应用代码不会直接分配 TMEM。）
+每当启动基于 Tensor Core 的核函数或 GEMM 库函数（如 CUTLASS）时，其实现都会自动通过共享内存和 TMEM 管理操作数的搬移，让 Tensor Core 始终有待处理的 tile。（注意，应用代码不会直接分配 TMEM。）
 
 Transformer Engine 的工作流程很简单：首先，核函数发出 MMA 调用或启动 CUTLASS GEMM；接着，Transformer Engine 的固件安排 TMA（或 cuda::memcpy_async）把权重和激活从 HBM 拷贝到共享内存（SMEM）；然后，Tensor Core 指令（如 tcgen05.mma）在 MMA 流水线中隐式地在 SMEM 与 TMEM 之间搬移操作数。理想情况下，权重为 FP8 或 FP4，激活尽可能转换为 FP8/FP4；否则，激活可以保留为 FP16/FP32 格式。
 
 Tensor Core MMA 操作以低精度执行，例如 FP8 × FP8 配合更高精度累加，或 FP16 × FP16 配合 FP32 累加。部分和以更高精度（如 BF16、FP16、FP32，具体取决于核函数）在 TMEM 中累加。累加器状态驻留在 TMEM 中，通过 tcgen05 加载和存储接口访问，这些搬移由硬件透明地管理。
 
-如果编写自定义的分块循环，可以用 cuda::memcpy_async 和 CUDA Pipeline API 让数据搬移与 Tensor Core 计算重叠，如下面的代码所示：
+如果编写自定义的 tile 循环，可以用 cuda::memcpy_async 和 CUDA Pipeline API 让数据搬移与 Tensor Core 计算重叠，如下面的代码所示：
 
 ```
 #include <cuda/pipeline>
@@ -420,7 +420,7 @@ void double_buffer_a(const float* __restrict__ globalA,
 }
 ```
 
-由于 TMEM 是 Tensor Core 指令专用的片上缓冲区，数据可以紧邻计算单元存放。Tensor Core 处理当前分块时，cuda::memcpy_async 把下一个分块从 HBM 流式送入共享内存。
+由于 TMEM 是 Tensor Core 指令专用的片上缓冲区，数据可以紧邻计算单元存放。Tensor Core 处理当前 tile 时，cuda::memcpy_async 把下一个 tile 从 HBM 流式送入共享内存。
 
 这种重叠有助于隐藏访存延迟，流水线调优得当时能让 Tensor Core 保持忙碌。Transformer Engine、TMEM 和 TMA 协同工作，可以大幅提高算术强度，在优化良好的情况下接近 speed-of-light 效率。
 
@@ -430,7 +430,7 @@ void double_buffer_a(const float* __restrict__ globalA,
 
 自己利用这些优化的最简单途径之一，是使用 NVIDIA 的 CUTLASS 库。使用 CUTLASS 时，只需写一个模板化调用，它就会自动应用许多高级优化。
 
-CUTLASS 应用的优化包括共享内存分块、异步内存传输，以及借助 TMEM 每 SM 256 KB 缓冲区实现的双缓冲。这样，无需手动调优核函数，Tensor Core 就能以接近峰值的吞吐量运行。
+CUTLASS 应用的优化包括共享内存 tiling、异步内存传输，以及借助 TMEM 每 SM 256 KB 缓冲区实现的双缓冲。这样，无需手动调优核函数，Tensor Core 就能以接近峰值的吞吐量运行。
 
 > CUTLASS 还实现了 warp 专门化（warp specialization），这是一种高性能 GPU 优化技术，下一章会讨论。
 
@@ -463,19 +463,19 @@ cutlass::Status status = gemm_op(
 );
 ```
 
-编译并运行这段代码时，CUTLASS 会自动完成几件关键的事。首先，CUTLASS 选择分块，在寄存器压力、共享内存容量和 Tensor Core 利用率之间取得平衡。在现代 GPU 上，TMEM 与共享内存和 L1 并存。CUTLASS 在共享内存中暂存分块，并通过与 TMEM 交互的 Tensor Core 指令存储累加器数据。分块形状根据经验针对每个核函数选定，例如 128 × 128 或 256 × 128。这些分块都能放入每 SM 256 KB 的 TMEM 缓冲区，并在整个 Tensor Core 计算过程中留在片上。
+编译并运行这段代码时，CUTLASS 会自动完成几件关键的事。首先，CUTLASS 选择 tile，在寄存器压力、共享内存容量和 Tensor Core 利用率之间取得平衡。在现代 GPU 上，TMEM 与共享内存和 L1 并存。CUTLASS 在共享内存中暂存 tile，并通过与 TMEM 交互的 Tensor Core 指令存储累加器数据。tile 形状根据经验针对每个核函数选定，例如 128 × 128 或 256 × 128。这些 tile 都能放入每 SM 256 KB 的 TMEM 缓冲区，并在整个 Tensor Core 计算过程中留在片上。
 
-根据精度不同，256 × 512 的分块会占满每 SM 256 KB 的 TMEM 预算，因为 256 × 512 个元素 × 每元素 2 字节 = 256 KiB；256 × 256 个元素 × 每元素 4 字节也等于 256 KB。分块越大，单个分块的吞吐量越高，但每个 SM 上并发的分块数会减少，在较小的 GEMM 上可能导致利用不足。反过来，非常小的分块则是牺牲算术强度来换取并行度。
+根据精度不同，256 × 512 的 tile 会占满每 SM 256 KB 的 TMEM 预算，因为 256 × 512 个元素 × 每元素 2 字节 = 256 KiB；256 × 256 个元素 × 每元素 4 字节也等于 256 KB。tile 越大，单个 tile 的吞吐量越高，但每个 SM 上并发的 tile 数会减少，在较小的 GEMM 上可能导致利用不足。反过来，非常小的 tile 则是牺牲算术强度来换取并行度。
 
-随后，CUTLASS 发出异步内存拷贝（cp.async 或 TMA），把每个分块从 DRAM 流式送入共享内存。cp.async 指令把数据从全局内存暂存到共享内存，不经过每线程寄存器（L1 缓存则可选），如图 9-8 所示。缓存行为可以通过 cp.async 修饰符控制，也可以改用 TMA 进行大批量张量传输来控制。
+随后，CUTLASS 发出异步内存拷贝（cp.async 或 TMA），把每个 tile 从 DRAM 流式送入共享内存。cp.async 指令把数据从全局内存暂存到共享内存，不经过每线程寄存器（L1 缓存则可选），如图 9-8 所示。缓存行为可以通过 cp.async 修饰符控制，也可以改用 TMA 进行大批量张量传输来控制。
 
 ![图 9-8. 使用异步内存拷贝指令（cp.async）把数据从全局内存加载到共享内存，而不涉及寄存器堆，也可选地不涉及 L1 缓存](../images/figure-9-8.png)
 
-CUTLASS 用 cp.async 或 TMA（cp.async.bulk.tensor）把分块从全局 DRAM 暂存到 SMEM，然后由 Tensor Core 的 tcgen05.mma 指令从 SMEM 读取操作数，把结果隐式累加到 TMEM 中。这样就在共享内存中形成了一块由软件管理、用于双缓冲的暂存区：Tensor Core 处理当前分块的同时，TMA 已经在把下一个分块取入共享内存。
+CUTLASS 用 cp.async 或 TMA（cp.async.bulk.tensor）把 tile 从全局 DRAM 暂存到 SMEM，然后由 Tensor Core 的 tcgen05.mma 指令从 SMEM 读取操作数，把结果隐式累加到 TMEM 中。这样就在共享内存中形成了一块由软件管理、用于双缓冲的暂存区：Tensor Core 处理当前 tile 的同时，TMA 已经在把下一个 tile 取入共享内存。
 
 借助 CUDA Pipeline API 和 warp 专门化的计算阶段（下一章讨论），CUTLASS 让所有 Tensor Core 流水线保持忙碌。它以指定的精度累加部分和（例如输入为 FP16 或 FP8 时用 FP32），以保证数值精度，然后以合并访问的方式把结果从 TMEM 写到共享内存或全局内存。
 
-> 在有利时，CUTLASS 还会利用线程块簇跨多个 SM 分块，得到更大的有效分块。下一章会介绍线程块簇。
+> 在有利时，CUTLASS 还会利用线程块簇跨多个 SM 做 tiling，得到更大的有效 tile。下一章会介绍线程块簇。
 
 由于所有这些复杂细节都被隐藏，CUTLASS 提供了一个可以直接替换（drop-in）的高性能 GEMM 核函数，性能与手工调优的 MMA 核函数相当，整体 Tensor Core 利用率和性能往往与手写版本相差不到几个百分点，如表 9-1 所示。
 
@@ -496,9 +496,9 @@ CUTLASS 用 cp.async 或 TMA（cp.async.bulk.tensor）把分块从全局 DRAM �
 
 CUTLASS 只需要几行模板代码，而不是数周的底层调优。此外，CUTLASS 模板已经支持 FP4、FP8、FP16 和 TF32 操作数类型，还能把 bias-add（偏置加）和激活等常见后处理操作融合到同一个核函数中。
 
-> 另外请记住，如前所述，CUTLASS 模板会透明地使用线程块对、多 SM 分块，以及配合分布式共享内存的 TMA 多播来最大化数据复用，下一章会详细介绍。
+> 另外请记住，如前所述，CUTLASS 模板会透明地使用线程块对、多 SM tiling，以及配合分布式共享内存的 TMA 多播来最大化数据复用，下一章会详细介绍。
 
-相比之下，编写自定义 MMA 核函数需要手动选择分块大小、编写异步拷贝循环、管理双缓冲、实现 warp 专门化流水线和线程块簇分块，而 CUTLASS 会自动完成这一切。
+相比之下，编写自定义 MMA 核函数需要手动选择 tile 大小、编写异步拷贝循环、管理双缓冲、实现 warp 专门化流水线和线程块簇 tile，而 CUTLASS 会自动完成这一切。
 
 cuBLAS 等优化库构建在 CUTLASS 之上，PyTorch 等高层库的许多核函数又会调用这些优化库。在前面的融合注意力示例中，TorchInductor 分派了一个 CUTLASS 融合注意力核函数，它使用的正是同样的双缓冲 TMEM 流水线，实现了 98% 的 Tensor Core 利用率，内存停顿几乎为零。
 
@@ -506,7 +506,7 @@ cuBLAS 等优化库构建在 CUTLASS 之上，PyTorch 等高层库的许多核�
 
 有些场景可能仍需要手写 MMA 核函数，例如需要高度专门化的数据布局，或者需要 CUTLASS 尚未支持的特殊融合模式。
 
-这时就需要自己处理这些复杂细节：首先选择能放入 TMEM 的分块大小（例如 128 × 128 FP16），然后用 <cuda/pipeline> 为每个分块执行异步内存拷贝（cp.async）指令。
+这时就需要自己处理这些复杂细节：首先选择能放入 TMEM 的 tile 大小（例如 128 × 128 FP16），然后用 <cuda/pipeline> 为每个 tile 执行异步内存拷贝（cp.async）指令。
 
 接着，实现 warp 专门化的 MMA 循环，并对 TMEM 做双缓冲以隐藏 DRAM 延迟。最后，把自定义的后处理步骤（如 softmax 和逐元素非线性运算）交错安排进去，尽可能全部放在同一个循环内。
 
@@ -633,7 +633,7 @@ DeepSeek 的 DeepEP 甚至提供了构建期开关 DISABLE_AGGRESSIVE_PTX_INSTRS
 
 本章介绍了如何发现并消除 GPU 核函数的瓶颈，把工作从慢速的全局内存转移到更快的片上资源与计算单元上。遵循“剖析、诊断、优化、再剖析”的循环，可以把利用不足或访存受限（memory bound）的核函数，改造成计算饱和、高吞吐量的例程。以下技术有助于充分发挥 GPU 的性能：
 
-*用分块与融合提高算术强度* 要提高每传输一字节对应的 FLOPS，可以用多级分块把数据暂存到共享内存和寄存器中。例如，把 32 × 32 的子矩阵加载到 SMEM，使每个元素在多次 FMA 中被复用。融合逐元素操作，把连续的核函数合并起来，让中间结果留在片上。用 CUDA Pipeline API 的 cuda::memcpy_async 做异步内存加载，实现软件预取，让数据搬运与计算重叠，从而隐藏 DRAM 延迟。
+*用 tiling 与融合提高算术强度* 要提高每传输一字节对应的 FLOPS，可以用多级 tiling 把数据暂存到共享内存和寄存器中。例如，把 32 × 32 的子矩阵加载到 SMEM，使每个元素在多次 FMA 中被复用。融合逐元素操作，把连续的核函数合并起来，让中间结果留在片上。用 CUDA Pipeline API 的 cuda::memcpy_async 做异步内存加载，实现软件预取，让数据搬运与计算重叠，从而隐藏 DRAM 延迟。
 
 *充分利用混合精度、Tensor Cores 与 Transformer Engine* 从 FP32 降到 TF32/BF16/FP16/FP8/FP4，可以把权重流量减少 2× 到 8×，算术强度也相应提高。在 PyTorch 中，可以用 torch.set_float32_matmul_precision('high') 与 torch.cuda.amp 启用混合精度。在现代 GPU 上，TMEM 与 TMA 引擎会把数据块流式送往 Tensor Core。现代 GPU 还提供 Transformer Engine，专门针对 AI 工作负载利用这些低精度格式，进一步提高吞吐量。
 
@@ -641,7 +641,7 @@ DeepSeek 的 DeepEP 甚至提供了构建期开关 DISABLE_AGGRESSIVE_PTX_INSTRS
 
 *PyTorch 特有的最佳实践* 优先使用 torch.matmul、融合注意力和嵌套张量等内置张量操作，因为 PyTorch 通常会逐步从 CUDA 继承 Tensor Core 及其他硬件优化。如果为 PyTorch 编写自定义核函数扩展，请沿用同样的策略：尽量减少寄存器使用，对齐数据以实现合并内存加载，并以 Tensor Core 为目标。这样才能确保自定义核函数与原生核函数性能相当。
 
-遵循“剖析、诊断、针对性优化”的系统化工作流，从占用率调优、warp 级改进，到 ILP，再到借助分块、融合与 Tensor Core 实现高算术强度，就能把访存受限的 GPU 核函数转变为计算受限的核函数。这能带来很大的加速，在严重访存受限的工作负载中，有时甚至能提升一个数量级。
+遵循“剖析、诊断、针对性优化”的系统化工作流，从占用率调优、warp 级改进，到 ILP，再到借助 tiling、融合与 Tensor Core 实现高算术强度，就能把访存受限的 GPU 核函数转变为计算受限的核函数。这能带来很大的加速，在严重访存受限的工作负载中，有时甚至能提升一个数量级。
 
 ## 结论
 
