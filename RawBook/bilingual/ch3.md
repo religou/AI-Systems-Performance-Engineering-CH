@@ -1780,11 +1780,11 @@ Here is a list of key takeaways from this chapter, including optimizations acros
 
 Tune continuously and incrementally System-level optimizations are not one-and-done. Regularly monitor performance metrics; adjust CPU affinities, batch sizes, and prefetch settings as workloads evolve; and use these small improvements cumulatively to achieve significant performance gains.
 
-持续且渐进地调优 系统级优化并非一劳永逸。要定期监控性能指标，随着工作负载的变化调整 CPU 亲和性、批大小和预取设置，并把这些小的改进累积成可观的性能提升。
+- **持续且渐进地调优。** 系统级优化并非一劳永逸。要定期监控性能指标，随着工作负载的变化调整 CPU 亲和性、批大小和预取设置，并把这些小的改进累积成可观的性能提升。
 
 Reduce bottlenecks across the stack The ultimate goal is to ensure that all components, from the OS and CPU to the GPU driver and runtime, work in harmony. Eliminating bottlenecks in one layer, such as CPU memory allocation or driver initialization, unlocks the full potential of the GPUs, which directly translates to faster training, lower costs, and more efficient resource usage.
 
-在整个栈中减少瓶颈 最终目标是让从操作系统、CPU 到 GPU 驱动和运行时的所有组件协调一致地工作。消除某一层的瓶颈（例如 CPU 内存分配或驱动初始化），就能释放 GPU 的全部潜力，直接带来更快的训练、更低的成本和更高效的资源使用。
+- **在整个栈中减少瓶颈。** 最终目标是让从操作系统、CPU 到 GPU 驱动和运行时的所有组件协调一致地工作。消除某一层的瓶颈（例如 CPU 内存分配或驱动初始化），就能释放 GPU 的全部潜力，直接带来更快的训练、更低的成本和更高效的资源使用。
 
 Together, these strategies work to minimize data transfer friction, reduce wait times, and ensure that your hardware is used to its fullest potential for efficient training and inference.
 

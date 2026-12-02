@@ -904,10 +904,6 @@ Calling clone() on the reshaped tensor causes PyTorch to perform contiguous copi
 
 > 与 Hopper 相比，Blackwell 每线程向量加载/存储的字节数翻了一倍。借助 CUDA 13，Blackwell 可以执行 32 字节的向量加载与存储，而 Hopper 上为 16 字节。前提是编译器能够证明数据按 32 字节对齐，否则它可能把每线程的加载/存储拆成两条 16 字节指令，使加载/存储相同数据量所需的指令数增加，从而降低性能。
 
-By using properly aligned float4 vector loads, each thread moves 16 bytes per instruction. This shows far better utilization of memory bandwidth, as shown in the results in Table 7-2.
-
-通过使用恰当对齐的 float4 向量加载，每个线程每条指令移动 16 字节。这体现出对内存带宽好得多的利用率，如表 7-2 的结果所示。
-
 _Table 7-2. Nsight Compute metrics for scalar versus vectorizing memory access_
 
 _表 7-2. 标量与向量化内存访问的 Nsight Compute 指标对比_

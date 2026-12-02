@@ -1716,10 +1716,6 @@ In the sequential kernel, there are no other warps to run while one is waiting, 
 
 ![图 6-20. 并行与串行时间线对比](../images/figure-6-20.png)
 
-Here, the sequential timeline is one long series of operations with idle gaps during memory waits. In the parallel version, those gaps are filled by other warps’ work, so the GPU is busy continuously.
-
-在这里，串行时间线是一长串操作，其间在等待内存时留有空闲间隙。而在并行版本中，这些间隙被其他 warp 的工作填满，于是 GPU 持续保持忙碌。
-
 The key takeaway is to first ensure enough parallel work to fully occupy the GPU. High occupancy—enough warps to cover latency—maximizes throughput and minimizes idle stalls—in our example, parallelizing boosted GPU utilization to ~95%.
 
 关键在于，首先要确保有足够的并行工作，让 GPU 充分占用。高占用率（即有足够多的 warp 掩盖延迟）能最大化吞吐量、最大限度地减少空闲停顿。在本例中，并行化把 GPU 利用率提升到了 ~95%。
