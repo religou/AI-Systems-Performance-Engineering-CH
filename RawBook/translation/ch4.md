@@ -1,6 +1,6 @@
 # 第 4 章　分布式网络通信调优
 
-在当今的 AI 系统中，GPU、存储与网络接口之间低延迟的数据搬运至关重要。本章将介绍用于训练的 NVIDIA Magnum IO（例如 NCCL、GPUDirect RDMA、GDS），以及用于分离式推理（disaggregated inference）的 NIXL（NVIDIA Inference Xfer Library）。我们会结合现代 GPU 和 NVL72 这样的集群来讨论这些技术。你会了解到，这些库及其底层支持的硬件，如何共同构成超大规模 AI 系统所需的关键“基础互连织物”（fabric）。
+在当今的 AI 系统中，GPU、存储与网络接口之间无缝、低延迟的数据搬运至关重要。本章将介绍用于训练的 NVIDIA Magnum IO（例如 NCCL、GPUDirect RDMA、GDS），以及用于分离式推理（disaggregated inference）的 NIXL（NVIDIA Inference Xfer Library）。我们会结合现代 GPU 和 NVL72 这样的集群来讨论这些技术。你会了解到，这些库及其底层支持的硬件，如何共同构成超大规模 AI 系统所需的关键“基础互连织物”（fabric）。
 
 在大规模系统中，即便是最快的 GPU，也可能受制于低效的通信，以及低效的内存与磁盘数据传输。我们将讨论加速数据传输的策略、恰当的数据分片（sharding）技巧、如何直接与高速存储子系统协作，以及在 GPU 上重叠通信与计算的高级模式。通信与计算重叠是一种常见模式，在本书讨论 AI 系统性能工程的过程中会反复出现。
 
@@ -30,7 +30,7 @@ PyTorch 等高层 AI 框架可以利用这些底层库实现计算与通信的�
 
 现代深度学习框架还会把大张量的通信拆分成更小的桶（bucket），以促成重叠。PyTorch 等框架会自动把大的梯度或激活张量切分为若干个桶，某个桶一就绪就立即发送。例如，不必等整层的梯度全部就绪，已就绪的部分可以立即开始各自的 all-reduce。
 
-调节桶大小并恰当地调度这些传输，就能获得更高程度的重叠，避免通信延迟拖住计算流水线。PyTorch profiler 和 NVIDIA Nsight Systems 等工具可以揭示计算与通信是否发生了重叠，工程师可据此调整这些参数，以获得最高效率。
+调节桶大小并恰当地调度这些传输，就能获得更高程度的重叠，避免通信延迟拖慢计算流水线。PyTorch profiler 和 NVIDIA Nsight Systems 等工具可以揭示计算与通信是否发生了重叠，工程师可据此调整这些参数，以获得最高效率。
 
 把更大的批大小、梯度累积、异步传输、压缩与分桶（bucketing）整合成一套连贯的策略，大型分布式 AI 模型就能克服网络限制、减少空闲时间。这种设计在实现高吞吐量与最优 GPU 利用率的同时，把同步次数降到最低。
 
@@ -38,7 +38,7 @@ PyTorch 等高层 AI 框架可以利用这些底层库实现计算与通信的�
 
 ### 异步流执行
 
-重叠从根本上依赖于异步执行。GPU 支持多个流（stream），也就是多个操作队列，只要它们使用不同的资源，就可以并发或重叠执行。一个流可以处理矩阵乘法之类的计算内核，另一个流处理数据拷贝和 all-reduce 调用之类的通信。
+重叠从根本上依赖于异步执行。GPU 支持多个流（stream），也就是多个操作队列，只要它们使用不同的资源，就可以并发或重叠执行。一个流可以处理矩阵乘法之类的计算核函数，另一个流处理数据拷贝和 all-reduce 调用之类的通信。
 
 把工作分派到不同的流，并使用非阻塞（nonblocking）操作，通信就可以在后台进行。例如，可以在一个单独的流上发起一次 all-reduce，而不必等待它完成。
 
@@ -129,9 +129,9 @@ if __name__ == "__main__":
 
 在这段代码中，每个进程独立地为 MultiLayerNet 计算梯度。在 loss.backward() 之后，我们显式地对每个参数的梯度执行一次 all-reduce 来求平均。这本质上就是 DDP 在内部所做的事情，只不过这里要等整个反向传播完成后才执行，而不是在反向传播过程中并发地进行 all-reduce。
 
-对这次迭代计时，all-reduce 操作会直接叠加到迭代时间上，因为它没有与其他任何步骤重叠。例如，前向和反向计算合计耗时 10 ms，梯度 all-reduce 耗时 12 ms，这种方式下总迭代时间约为 22 ms。相比之下，完全重叠的实现或许能把总时间压到接近两者中的较大值，在本例中即 12 ms，因为 all-reduce 通信几乎可以完全隐藏在计算之下。
+对这次迭代计时，all-reduce 操作会直接叠加到迭代时间上，因为它没有与其他任何步骤重叠。例如，前向和反向计算合计耗时 10 ms，梯度 all-reduce 耗时 12 ms，这种方式下总迭代时间约为 22 ms。相比之下，完全重叠的实现或许能把总时间压到接近两者中的较大值，在本例中即 12 ms 左右：此时通信耗时更长，较短的反向计算几乎完全被通信覆盖。不过最后一个梯度桶的 all-reduce 总要等反向传播结束后才能完成，实际时间会略高于这个下限。
 
-实际用 Nsight Systems 之类的工具剖析这个无重叠的例子，会看到 fc1、fc2 和 fc3 的所有反向计算内核先执行，等它们全部完成后，才出现针对每个梯度的 NCCL all-reduce 内核。两者分界明显：先计算，后通信。在通信阶段，除了 NCCL 的工作，GPU 处于空闲状态，因为没有其他计算在进行。
+实际用 Nsight Systems 之类的工具剖析这个无重叠的例子，会看到 fc1、fc2 和 fc3 的所有反向计算核函数先执行，等它们全部完成后，才出现针对每个梯度的 NCCL all-reduce 核函数。两者分界明显：先计算，后通信。在通信阶段，除了 NCCL 的工作，GPU 处于空闲状态，因为没有其他计算在进行。
 
 现在改用 PyTorch 的 DDP，以带重叠的方式执行相同的操作。DDP 会挂钩到反向传播中，让梯度归约与反向计算重叠。代码与前面类似，只是用 DistributedDataParallel 包裹模型，由它处理同步：
 
@@ -188,11 +188,11 @@ if __name__ == "__main__":
     main()
 ```
 
-采用 DDP 的重叠方式后，代码更简洁，因为梯度同步交给 DistributedDataParallel 处理，不必自己编写。调用 loss.backward() 时，DDP 内部的 reducer 会把梯度切分成桶，每个桶一就绪，就在一个单独的 CUDA 流上发起 NCCL all-reduce。例如，fc3.weight 和 fc3.bias 的梯度一算出来，它就可能立即对它们做 all-reduce，因为这些梯度来自最后一层，在反向传播中最先算出；而到反向传播结束时，较早层 fc1 和 fc2 的梯度也已完成 all-reduce。
+采用 DDP 的重叠方式后，代码更简洁，因为梯度同步交给 DistributedDataParallel 处理，不必自己编写。调用 loss.backward() 时，DDP 内部的 reducer 会把梯度切分成桶，每个桶一就绪，就在一个单独的 CUDA 流上发起 NCCL all-reduce。例如，fc3.weight 和 fc3.bias 的梯度来自最后一层，在反向传播中最先算出，它们一就绪就可能立即开始 all-reduce；fc2、fc1 等较早层的梯度随后陆续算出、陆续发起 all-reduce，到反向传播结束时，只剩最后一个桶（包含 fc1 的梯度）的通信还需要等待。
 
 如果模型非常小，所有梯度都能装进一个桶，DDP 可能只在末尾做一次 all-reduce，那样重叠就不多。但对于更大的模型和批量，会有多个桶和明显的重叠，这项技术的性能收益也更可观。
 
-剖析 DDP 的情形，会看到 NCCL all-reduce 内核与反向计算内核相互交错。时间线上不再是清晰的两阶段划分，而是锯齿状的模式：一段计算，一段 NCCL 通信，再一段计算，如此往复。
+剖析 DDP 的情形，会看到 NCCL all-reduce 核函数与反向计算核函数相互交错。时间线上不再是清晰的两阶段划分，而是锯齿状的模式：一段计算，一段 NCCL 通信，再一段计算，如此往复。
 
 良好重叠的关键标志是：总迭代时间低于计算时间与通信时间之和，并且 GPU 很少因等待通信而空闲，因为 all-reduce 就发生在计算过程中，如表 4-1 所示。
 
@@ -242,7 +242,7 @@ Magnum IO 是 NVIDIA 的整体 I/O 加速平台，汇集了一系列技术，用
 
 SHARP 在 Quantum 系列 InfiniBand 交换机内部执行在网归约，归约运算在交换机芯片中完成。BlueField DPU 负责卸载网络处理，并可运行子网管理器（Subnet Manager）和 SHARP 聚合管理器（Aggregation Manager）等控制服务。启用 NCCL RDMA SHARP 插件，且织物具备 SHARP 固件和一个活跃的聚合管理器时，符合条件的集合操作就可以卸载到 IB 交换机上，减少主机与 GPU 的开销。稍后会更详细地介绍 NVIDIA SHARP。
 
-> 基于以太网的 GPU 集群依赖 RoCEv2 等技术实现 RDMA，但通常没有 SHARP 这样的特性。这也是许多超大规模 AI 系统选用 InfiniBand 或类似高性能互连而非以太网的原因之一。SHARP 能带来显著的性能提升，可用时应当加以利用。
+> 基于以太网的 GPU 集群依赖 RoCEv2 等技术实现 RDMA，但通常没有 SHARP 这样的特性。这也是一些超大规模 AI 系统选用 InfiniBand 的原因之一，不过也有不少超大规模集群采用 RoCE 以太网。SHARP 能带来显著的性能提升，可用时应当加以利用。
 
 **I/O 管理**
 
@@ -252,7 +252,7 @@ NVIDIA NetQ 和 Unified Fabric Manager（UFM）等工具属于这一类，它们
 
 Magnum IO 现已支持 NVLink Switch 网络域，可以在织物规模上实现机架内的 GPU 通信。它还利用了 InfiniBand（Quantum-2 与 Quantum-X800 系列）和以太网（Spectrum-X）的新进展，进一步降低通信开销。
 
-本章会深入讨论其中几个组件，例如用于网络传输的 RDMA、用于集合操作的 NCCL、用于推理数据搬运的 NIXL，以及用于高效数据加载的 GDS，并介绍如何分别剖析与调优它们。
+本章会深入讨论其中几个组件，例如用于网络传输的 RDMA、用于集合操作的 NCCL、用于推理数据搬运的 NIXL，以及用于高效数据加载的 GDS，并介绍如何分别剖析与调优它们。让我们直接开始吧！
 
 ## 使用 RDMA 实现高速、低开销的数据传输
 
@@ -266,13 +266,13 @@ RDMA 是为低延迟、高吞吐数据传输而优化的技术。它允许设备
 
 在剖析器中，这种问题表现为吞吐量下降一个数量级。但你必须意识到这种可能性，并持续监控系统，以防这类不易察觉的回退。
 
-NVIDIA 面向 GPU 的 RDMA 实现称为 GPUDirect RDMA。它让具备 RDMA 能力的网卡（例如 InfiniBand 和 RDMA over Converged Ethernet，即 RoCE）能够跨两台服务器对 GPU 的设备内存执行直接内存访问（direct memory access，DMA），完全绕过主机 CPU 和系统 RAM。图 4-3 展示了一次使用 RoCE 的数据传输。
+NVIDIA 让 RDMA 直接作用于 GPU 显存的技术称为 GPUDirect RDMA。它让具备 RDMA 能力的网卡（例如 InfiniBand 和 RDMA over Converged Ethernet，即 RoCE）能够跨两台服务器对 GPU 的设备内存执行直接内存访问（direct memory access，DMA），完全绕过主机 CPU 和系统 RAM。图 4-3 展示了一次使用 RoCE 的数据传输。
 
 ![图 4-3. 使用 RoCE 的 GPU 到 GPU 直接数据传输](../images/figure-4-3.png)
 
 GPUDirect RDMA 在网卡上注册 GPU 缓冲区，使远程 GPU 之间可以进行单边（one-sided）的 RDMA 读写，在多节点训练中同时把延迟与 CPU 开销降到最低。
 
-InfiniBand 原生支持 RDMA，某些高速以太网也可以通过 RoCE 支持 RDMA。使用 RoCE 时，只要网络设备支持 RDMA 并做了恰当配置，就能在以太网上获得类似 RDMA 的零拷贝传输。在 RoCE 上使用 RDMA 通常要求系统配置得当，并安装必要的驱动，包括用于 InfiniBand/RoCE 的 NVIDIA OFED。
+InfiniBand 原生支持 RDMA，某些高速以太网也可以通过 RoCE 支持 RDMA。使用 RoCE 时，只要网络设备支持 RDMA 并做了恰当配置，就能在以太网上获得真正的 RDMA 零拷贝传输。在 RoCE 上使用 RDMA 通常要求系统配置得当，并安装必要的驱动，包括用于 InfiniBand/RoCE 的 NVIDIA OFED。
 
 RDMA 与标准 TCP/IP 网络之间的性能差异可能非常大。例如，现代 InfiniBand 链路传输一条小消息的延迟可能只有几微秒，而以太网上标准 TCP 的延迟可能高出 5–10×。
 
@@ -284,11 +284,11 @@ RDMA 与标准 TCP/IP 网络之间的性能差异可能非常大。例如，现�
 
 出于类似原因，调优 TCP 栈也很重要。应核实 net.core.rmem_max/wmem_max 等 Linux sysctl 参数，以及自动调节范围 net.ipv4.tcp_rmem/tcp_wmem，都设置得足够高，以充分利用高带宽链路。
 
-当然，使用现代的 TCP 拥塞控制算法提升高延迟链路上的吞吐量也很重要。在精心设计、没有外部互联网流量的专用集群网络上，默认的 CUBIC 拥塞控制通常表现尚可，因为它本就是为避免拥塞而设计的。
+当然，使用现代的 TCP 拥塞控制算法提升高延迟链路上的吞吐量也很重要。在精心设计、没有外部互联网流量的专用集群网络上，默认的 CUBIC 拥塞控制通常就已够用，因为这类网络本身很少出现严重拥塞。
 
 > 对于任何高延迟带宽积的链路，可考虑使用现代 TCP 拥塞算法，例如 Bottleneck Bandwidth and Round-trip propagation time（BBR），并调整缓冲区大小以确保充分利用。务必验证默认设置没有限制吞吐量。可以用 sysctl net.ipv4.tcp_congestion_control 之类的工具查看和调节该设置。
 
-在云或混合环境中，要留意是否真的有一条受控的高速连接。例如，使用带 Elastic Fabric Adapter（EFA）的 AWS EC2 实例时，部署在同一个 “placement group” 中的实例之间可以获得接近 InfiniBand 级别的 RDMA。但如果多节点训练或推理作业横跨本地数据中心与云，又没有直连线路，流量很可能会经过公共互联网，带来不可预测的延迟与拥塞。
+在云或混合环境中，要留意是否真的有一条受控的高速连接。例如，使用带 Elastic Fabric Adapter（EFA）的 AWS EC2 实例时，部署在同一个 “placement group” 中的实例之间可以获得绕过操作系统、类似 InfiniBand 的低延迟 RDMA 式通信（基于 AWS 自研的 SRD 协议）。但如果多节点训练或推理作业横跨本地数据中心与云，又没有直连线路，流量很可能会经过公共互联网，带来不可预测的延迟与拥塞。
 
 > 务必确保多节点部署运行在配置得当、高性能、低拥塞的网络上。要直接与云服务商沟通，弄清网络架构中的每一跳。
 
@@ -312,7 +312,7 @@ NVIDIA 的多节点 GB200 与 GB300 NVL72 机架方案通过 NVLink Switch 把�
 
 **如有条件，用多张网卡聚合带宽**
 
-一些服务器配有多个网络接口（网卡，network interface card，NIC）。NCCL 可以把流量分条（striping）到多张网卡上（称为多轨，multi-rail）以提升带宽，但可能需要设置 NCCL_NSOCKS_PERTHREAD 和 NCCL_SOCKET_NTHREADS 等环境变量来优化，稍后会详细讨论。只要确保每张网卡位于不同的子网，并且 NCCL 能发现它们即可。配置正确后，例如并行使用两张 800 Gbps 网卡，可为 NCCL 流量提供 1.6 Tbps 的聚合带宽；四条这样的网卡链路（例如两张双端口网卡）可达到约 3.2 Tbps。
+一些服务器配有多个网络接口（网卡，network interface card，NIC）。NCCL 可以把流量分条（striping）到多张网卡上（称为多轨，multi-rail）以提升带宽，走 InfiniBand/RoCE 时，NCCL 会自动使用检测到的多张 HCA，也可以用 NCCL_IB_HCA 指定要用的网卡；走 TCP 套接字传输时，则可能需要设置 NCCL_NSOCKS_PERTHREAD 和 NCCL_SOCKET_NTHREADS 等环境变量来优化，稍后会详细讨论。还要确保 NCCL 能发现所有网卡；对于以太网多轨部署，通常还应让每张网卡位于不同的子网。配置正确后，例如并行使用两张 800 Gbps 网卡，可为 NCCL 流量提供 1.6 Tbps 的聚合带宽；四条这样的网卡链路（例如两张双端口网卡）可达到约 3.2 Tbps。
 
 **在可用时启用优化的“直连网卡”（direct NIC）模式**
 
@@ -330,7 +330,7 @@ NVIDIA 的多节点 GB200 与 GB300 NVL72 机架方案通过 NVLink Switch 把�
 
 陷阱 #1：使用受 CPU 限制的 Gloo 后端而非 NCCL
 
-PyTorch 的分布式框架支持多种通信后端。对于多 GPU 训练，NCCL 是 NVIDIA GPU 的首选后端，但还有一个名为 Gloo 的回退后端，它使用 CPU 和 TCP 套接字。如果误用 Gloo 为 GPU 训练初始化 ProcessGroup，或者 NCCL 初始化失败而回退到 Gloo，训练仍能正确运行，但所有跨 GPU 通信都要经过 CPU 和 Ethernet 协议栈，性能会极其低下。
+PyTorch 的分布式框架支持多种通信后端。对于多 GPU 训练，NCCL 是 NVIDIA GPU 的首选后端，但还有一个名为 Gloo 的回退后端，它使用 CPU 和 TCP 套接字。如果误用 Gloo 为 GPU 训练初始化 ProcessGroup，或者脚本在 NCCL 初始化失败时自行回退到 Gloo（PyTorch 本身不会自动这样回退），训练仍能正确运行，但所有跨 GPU 通信都要经过 CPU 和 Ethernet 协议栈，性能会极其低下。
 
 遗憾的是，无意中落入这种错误配置的情况相当常见，因为代码看上去运行正常，也不会崩溃，只是慢了一个数量级，需要借助性能剖析器或细致的日志分析才能发现。总之，多 GPU 训练务必指定 NCCL，以利用 RDMA 通信。所幸这正是 PyTorch 的默认设置。否则，回退到 Gloo 会悄无声息地限制性能（甚至直接报错）。
 
@@ -402,21 +402,21 @@ Rank0: All-reduce of 400.0 MB took 200.00 ms (2 GB/s)
 Rank0: All-reduce of 400.0 MB took 4.00 ms (100 GB/s)
 ```
 
-可以看到，400 MB 只用了 4 ms，即 100 GB/s，比之前快了两个数量级，达到了本例 800 Gb/s InfiniBand 硬件的线速上限，远优于之前 Gloo 的 2 GB/s。由此可见，在 GPU 多节点通信中使用 NCCL 至关重要，使用错误的后端会严重降低性能。简而言之，请使用 backend="nccl"，以便集合操作在 GPU 上运行，并在可用时使用 GPUDirect RDMA。
+可以看到，400 MB 只用了 4 ms，即 100 GB/s，比之前快了约 50 倍，接近两个数量级，达到了本例 800 Gb/s InfiniBand 硬件的线速上限，远优于之前 Gloo 的 2 GB/s。由此可见，在 GPU 多节点通信中使用 NCCL 至关重要，使用错误的后端会严重降低性能。简而言之，请使用 backend="nccl"，以便集合操作在 GPU 上运行，并在可用时使用 GPUDirect RDMA。
 
 > 可以在 PyTorch 中调用 torch.distributed.get_backend() 确认所用的后端。
 
-从 GPU 的角度看，NCCL 的 all-reduce 集合操作由 GPU 直接访问其他 GPU 的内存来完成，因此 GPU 在通信期间一直处于忙碌状态：要么 SM 在执行网络复制内核，要么 GPU 的 DMA 引擎在工作。相比之下，使用 Gloo 时，由于 CPU 介入，GPU 在通信期间基本处于空闲状态，必须等待数据经由 CPU 的内存缓冲区、通过 TCP（而非 InfiniBand）传输。
+从 GPU 的角度看，NCCL 的 all-reduce 集合操作由 GPU 直接访问其他 GPU 的内存来完成，因此 GPU 在通信期间一直处于忙碌状态：要么 SM 在执行网络复制核函数，要么 GPU 的 DMA 引擎在工作。相比之下，使用 Gloo 时，由于 CPU 介入，GPU 在通信期间基本处于空闲状态，必须等待数据经由 CPU 的内存缓冲区、通过 TCP（而非 InfiniBand）传输。
 
 > 在配有多张网卡的生产集群环境中，应当显式设置 NCCL_SOCKET_IFNAME=ib0，使 NCCL 的初始 TCP 握手经由 InfiniBand 主机通道适配器（host channel adapter，HCA）进行。这样可以确保 NCCL 正确完成引导（bootstrap），随后在最快的路径上切换到 GPUDirect RDMA。否则可能出现连接失败，更糟的是，悄无声息地回退到慢得多的接口。请确保所有节点都能通过所选的互连彼此访问。
 
 陷阱 #2：NCCL 版本不匹配
 
-如果让 PyTorch 自带的 NCCL（例如 torch.cuda.nccl.version() == ()）与系统安装的另一版本 libnccl 混用，系统会挂起；更糟的是，可能悄无声息地回退到较慢的实现，很难察觉。请匹配 nvidia-nccl-cu\* 软件包，或基于系统 NCCL 重新编译 PyTorch，确保版本一致，避免这类兼容性陷阱。
+如果让 PyTorch 自带的 NCCL（例如 torch.cuda.nccl.version() == ()）与系统安装的另一版本 libnccl 混用，可能导致作业挂起，或出现难以察觉的性能退化。请匹配 nvidia-nccl-cu\* 软件包，或基于系统 NCCL 重新编译 PyTorch，确保版本一致，避免这类兼容性陷阱。
 
 陷阱 #3：NCCL 引导启动期间的 TCP 端口耗尽
 
-NCCL 使用临时（ephemeral）TCP 端口完成带外（out-of-band）建连。如果操作系统的 net.ipv4.ip_local_port_range 过窄，可用端口可能耗尽，导致握手失败或停滞。建议在 /proc/sys/net/ipv4/ip_local_port_range 中扩大端口范围（例如 50000 51000），以免出现隐蔽的引导失败。现代 NCCL 版本已改进了引导处理，但在大型集群上，预先设置较宽的端口范围仍是最佳做法。
+NCCL 使用临时（ephemeral）TCP 端口完成带外（out-of-band）建连。如果操作系统的 net.ipv4.ip_local_port_range 过窄，可用端口可能耗尽，导致握手失败或停滞。建议在 /proc/sys/net/ipv4/ip_local_port_range 中扩大端口范围（Linux 默认通常是 32768 60999，可以扩大到例如 10000 65535），以免出现隐蔽的引导失败。现代 NCCL 版本已改进了引导处理，但在大型集群上，预先设置较宽的端口范围仍是最佳做法。
 
 陷阱 #4：网络带宽不足或网卡配置错误
 
@@ -424,9 +424,9 @@ NCCL 使用临时（ephemeral）TCP 端口完成带外（out-of-band）建连。
 
 在这种不利条件下剖析工作负载，会发现扩展到多个节点后训练明显变慢。换句话说，“每 GPU 吞吐量”会下降。这种情况下，请检查网络链路。
 
-监控网络吞吐量往往很有帮助，例如用 nvidia-smi dmon 收集 NVLink/PCIe/Network 统计信息。也可以使用系统内置工具，如 ethtool -S <iface> 或 ip -s link show <iface> 查看字节/数据包计数器，或启动 iftop、nload 等交互式监视器实时观察网卡吞吐量。
+监控网络吞吐量往往很有帮助，例如用 nvidia-smi dmon 查看 PCIe 吞吐，用 nvidia-smi nvlink 查看 NVLink 计数器。也可以使用系统内置工具，如 ethtool -S <iface> 或 ip -s link show <iface> 查看字节/数据包计数器，或启动 iftop、nload 等交互式监视器实时观察网卡吞吐量。
 
-如果条件允许，还可以尝试利用多个接口。例如，一条 800 Gbps（100 GB/s）InfiniBand 链路已经饱和，而作业还需要更高的网络吞吐量，就可以考虑启用 NCCL 的多网卡支持，前提是确实配有多张网卡。请务必调优 NCCL_NSOCKS_PERTHREAD 和 NCCL_SOCKET_NTHREADS，它们决定了 NCCL 网络传输使用的并行连接数和线程数。在多网卡环境中，将这些环境变量从平台相关的默认值适当调高，有助于同时利用两张网卡。
+如果条件允许，还可以尝试利用多个接口。例如，一条 800 Gbps（100 GB/s）InfiniBand 链路已经饱和，而作业还需要更高的网络吞吐量，就可以考虑启用 NCCL 的多网卡支持，前提是确实配有多张网卡。走 InfiniBand/RoCE 时，NCCL 会自动使用检测到的多张 HCA，也可以用 NCCL_IB_HCA 指定。如果走的是 TCP 套接字传输，则要调优 NCCL_NSOCKS_PERTHREAD 和 NCCL_SOCKET_NTHREADS，它们决定了 NCCL 套接字传输使用的并行连接数和线程数。在多网卡环境中，将这些环境变量从平台相关的默认值适当调高，有助于同时利用两张网卡。
 
 例如，有两张网卡时，可以设置 NCCL_NSOCKS_PERTHREAD=2，并保持 NCCL_SOCKET_NTHREADS=2（2 线程 × 2 套接字 = 每进程共 4 个连接）。不过，不要随意增大这些值。请记住，按照 NVIDIA 的建议，线程数与套接字数的乘积不应超过 64，因为线程越多，CPU 占用越高。
 
@@ -467,9 +467,9 @@ def run(rank, world_size):
     dist.destroy_process_group()
 ```
 
-这里，dist.monitored_barrier(timeout=datetime.timedelta(seconds=30)) 会对任何未能在 30 秒内到达的 GPU 抛出错误。这有助于精确定位掉队节点。结合 NCCL_DEBUG=INFO 和 NCCL_ASYNC_ERROR_HANDLING=1 使用，可以同时获得 PyTorch 与 NCCL 的日志，从而判断是哪个 rank 或哪条链路变慢。
+这里，dist.monitored_barrier(timeout=datetime.timedelta(seconds=30)) 会对任何未能在 30 秒内到达的 GPU 抛出错误。这有助于精确定位掉队节点。注意，monitored_barrier 目前只支持 Gloo 后端，通常需要另建一个 Gloo 进程组来使用它。结合 NCCL_DEBUG=INFO 和 TORCH_NCCL_ASYNC_ERROR_HANDLING=1（旧名 NCCL_ASYNC_ERROR_HANDLING）使用，可以同时获得 PyTorch 与 NCCL 的日志，从而判断是哪个 rank 或哪条链路变慢。
 
-应当使用现代监控工具（如 PyTorch 的 torch.distributed.monitored_barrier 和 NCCL 的异步错误处理）来快速检测这类问题。
+应当使用现代监控工具（如 PyTorch 的 torch.distributed.monitored_barrier 和 PyTorch 为 NCCL 提供的异步错误处理）来快速检测这类问题。
 
 陷阱 #6：UCX/RDMA 下的 GPU 内存碎片化
 
@@ -518,7 +518,7 @@ if __name__ == "__main__":
     run(0, 1)
 ```
 
-下面的输出显示，由于缓存分配器持续持有已释放的内存块，保留（reserved）内存在每次迭代中不断增长。这能加速后续分配，但这些内存永远不会归还给操作系统或 UCX 注册池。由于没有存活的张量，已分配（allocated）内存在每次释放后都回落到零：
+下面的输出显示，由于缓存分配器持续持有已释放的内存块，保留（reserved）内存在每次迭代中不断增长。这能加速后续分配，但这些内存不会归还给 CUDA 驱动或 UCX 注册池。由于没有存活的张量，已分配（allocated）内存在每次释放后都回落到零：
 
 ```
 [Iter 00] Reserved: 0.800 GB, Allocated: 0.800 GB
@@ -530,7 +530,7 @@ if __name__ == "__main__":
 
 要缓解这种情况，请务必升级到最新的 CUDA 运行时。也可以把 torch.cuda.empty_cache() 作为从碎片化问题中恢复的最后手段，但 empty_cache() 并非长久之计。长期的解决办法包括调优分配器、追查问题根源并加以修复。
 
-多节点陷阱可总结如下：GPU 通信始终使用 NCCL；确保 RDMA/高速网络处于启用状态；充分利用所有可用带宽（尽可能使用多张网卡）；使用随 CUDA 发布的最新 NCCL，以获得最新修复；警惕任何会导致回退到较慢通信路径的配置。接下来几节将聚焦 NCCL 的具体细节，以及如何优化节点内（intranode）与节点间（internode）的 GPU 通信。
+多节点陷阱可总结如下：GPU 通信始终使用 NCCL；确保 RDMA/高速网络处于启用状态；充分利用所有可用带宽（尽可能使用多张网卡）；使用最新的 NCCL（例如随 PyTorch 或 NGC 容器分发的版本），以获得最新修复；警惕任何会导致回退到较慢通信路径的配置。接下来几节将聚焦 NCCL 的具体细节，以及如何优化节点内（intranode）与节点间（internode）的 GPU 通信。
 
 ## 用于分布式多 GPU 通信的 NCCL
 
@@ -564,7 +564,7 @@ NCCL 可以使用环形 all-reduce（ring all-reduce）这样的简单模式，�
 
 为说明拓扑对 NCCL 的影响，设想一个系统有四个 GPU 和两个 PCIe 交换机（GPU 0–1 接在一个交换机上，2–3 接在另一个上）。如果采用朴素的做法，在四个 GPU 上用单个环执行 all-reduce，就会有大量数据经过 PCIe 交换机间链路，形成严重的通信瓶颈。相比之下，分层做法使用 0–1 和 2–3 两个独立的环，再由每个环各出一个 GPU 相互交换，可以减轻通信压力。实践中，NCCL 检测到拓扑中的慢速链路后，会在底层自动选择这种通信模式。
 
-用剖析工具做个快速实验，就能看出 NCCL 是否做了拓扑优化。在 Nsight Systems 或 NCCL 追踪中，采用分层算法时会出现多个 NCCL CUDA 内核，例如一些组内 all-reduce 内核和一些组间内核。性能上也会有差异：未经优化、不感知拓扑的算法每 GPU 只能达到数十 GB/s，因为 all-reduce 有一个阶段走了较慢的 PCIe 链路；而拓扑感知的算法充分利用 NVLink、尽量少用 PCIe，每 GPU 可达到数百 GB/s。
+用剖析工具做个快速实验，就能看出 NCCL 是否做了拓扑优化。在 Nsight Systems 或 NCCL 追踪中，采用分层算法时会出现多个 NCCL CUDA 核函数，例如一些组内 all-reduce 核函数和一些组间核函数。性能上也会有差异：未经优化、不感知拓扑的算法每 GPU 只能达到数十 GB/s，因为 all-reduce 有一个阶段走了较慢的 PCIe 链路；而拓扑感知的算法充分利用 NVLink、尽量少用 PCIe，每 GPU 可达到数百 GB/s。
 
 先看朴素做法：GPU 在 PCIe 互连上等待，SM 利用率仅为 60%，在无重叠的情况下单次迭代总时间为 100 ms。此时许多 warp 因内存访问而停顿，它们在等待经由缓慢 PCIe 互连传输的数据。而采用拓扑感知的做法后，SM 利用率跃升至 90%，单次迭代总时间从 100 ms 降到 70 ms，缩短了 30%，内存停顿周期大幅减少。这说明由于传输改走 NVLink 而非 PCIe，GPU 得到了更充分的利用，等待数据的时间更少，如表 4-2 所示。
 
@@ -598,35 +598,35 @@ NCCL 的分层算法通常会自动选择带宽最高的路由，但仍应通过
 
 **Ring**
 
-在环形 all-reduce 中，GPU 在逻辑上排成一个环，每个 GPU 以流水线方式向一侧的邻居发送数据，并从另一侧的邻居接收数据。执行 all-reduce 时，每块数据都会绕环流转，逐步累加部分和。环形算法有一个很好的特性：它能完美均衡网络负载，每个 GPU 发送和接收的数据量完全相同。它是带宽最优的，在一次 all-reduce 中，每条链路传输 2 × (data_size ÷ num_gpus) 字节。缺点在于延迟：总时间随 GPU 数量增长，因为数据必须经过所有跳。Ring 通常很适合大消息，因为发送很大的消息时，实际搬移数据的时间远远超过启动传输的开销，这类工作负载称为带宽主导（bandwidth-dominated）型。
+在环形 all-reduce 中，GPU 在逻辑上排成一个环，每个 GPU 以流水线方式向一侧的邻居发送数据，并从另一侧的邻居接收数据。执行 all-reduce 时，每块数据都会绕环流转，逐步累加部分和。环形算法有一个很好的特性：它能完美均衡网络负载，每个 GPU 发送和接收的数据量完全相同。它是带宽最优的：在一次 all-reduce 中，每个 GPU 总共发送（也接收）2 × (num_gpus − 1) ÷ num_gpus × data_size 字节，接近数据量的两倍，且基本与 GPU 数量无关。缺点在于延迟：总时间随 GPU 数量增长，因为数据必须经过所有跳。Ring 通常很适合大消息，因为发送很大的消息时，实际搬移数据的时间远远超过启动传输的开销，这类工作负载称为带宽主导（bandwidth-dominated）型。
 
 **Tree 与 NVLSTree**
 
-在 Tree 算法中，归约和广播借助生成树（spanning tree）算法以树形结构完成。一次 all-reduce 实际上是一次 reduce-scatter 加一次 broadcast。对于 N 个 GPU，树形结构可以在 O(log N) 步内完成 all-reduce，而环形结构需要 O(N) 步，因此 Tree 算法对较小的消息延迟更低。不过，对于大消息，它可能无法充分利用所有链路，因为并非所有 GPU 都一直在传输，例如作为叶子节点的 GPU 只沿树向上发送一次。NCCL 的 Tree 算法经过优化，常用于较小的消息，此时总时间主要由传输启动延迟决定，这类工作负载称为延迟主导（latency-dominated）型，与环形算法所针对的大消息带宽主导型相对。使用 NVLSTree 会启用 NVLink SHARP 卸载。
+在 Tree 算法中，归约和广播以树形结构完成，NCCL 使用的是双二叉树（double binary tree），让两棵树各承担一半数据，以平衡链路负载。Tree 的 all-reduce 实际上是一次归约（reduce）加一次广播（broadcast）。对于 N 个 GPU，树形结构可以在 O(log N) 步内完成 all-reduce，而环形结构需要 O(N) 步，因此 Tree 算法对较小的消息延迟更低。不过，对于大消息，它可能无法充分利用所有链路，因为并非所有 GPU 都一直在传输，例如作为叶子节点的 GPU 只沿树向上发送一次。NCCL 的 Tree 算法经过优化，常用于较小的消息，此时总时间主要由传输启动延迟决定，这类工作负载称为延迟主导（latency-dominated）型，与环形算法所针对的大消息带宽主导型相对。使用 NVLSTree 会启用 NVLink SHARP 卸载。
 
 **CollTree（分层树形集合操作）**
 
-CollTree 构建一棵两级树，在保持高本地带宽的同时降低延迟。在每个快速的本地域内（例如一个节点上或一个 NVSwitch 岛内的所有 GPU），它构成一棵本地树，执行一次 reduce-scatter 加一次 broadcast。随后，每个本地组选出一个领导者（leader），通过 RDMA 参与组间的第二级树。两级之间是流水线化的，完成本地阶段的张量块可以立即进入跨组阶段。与扁平的环相比，这把跨节点步数降到 O(log N)，缩短了中小消息的延迟，同时在节点内部仍能使用全部带宽。在 NVLink 域中，本地树经由 NVSwitch 路由，条件允许时可使用 NVLink SHARP 做交换机内聚合。在 InfiniBand 网络中，启用 NCCL SHARP 插件后，组间树可以卸载到 SHARP。对于非常大的消息，Ring 或 Parallel Aggregated Tree（即 PAT，后文介绍）可能达到更高的峰值吞吐量；跨节点延迟占主导时，则首选 CollTree。
+需要说明，NCCL_ALGO 的可选值中并没有名为 CollTree 的算法，这里描述的是一类两级树形集合操作，在 NCCL 中大致对应 NVLSTree 以及 CollNet 的 Chain 变体。它构建一棵两级树，在保持高本地带宽的同时降低延迟。在每个快速的本地域内（例如一个节点上或一个 NVSwitch 岛内的所有 GPU），先完成本地归约；随后，每个本地组选出一个领导者（leader），通过 RDMA 参与组间的第二级树。两级之间是流水线化的，完成本地阶段的张量块可以立即进入跨组阶段。与扁平的环相比，这把跨节点步数降到 O(log N)，缩短了中小消息的延迟，同时在节点内部仍能使用全部带宽。在 NVLink 域中，本地阶段经由 NVSwitch 路由，条件允许时可使用 NVLink SHARP 做交换机内聚合。在 InfiniBand 网络中，启用 NCCL SHARP 插件后，组间阶段可以卸载到 SHARP。对于非常大的消息，Ring 可能达到更高的峰值吞吐量；跨节点延迟占主导时，则首选这类两级树。
 
 **CollNet（跨节点的分层集合操作）**
 
-CollNet 也称为树并行（tree parallelism），它结合两种集合策略，在不同尺度上优化通信。首先，它把共享快速本地互连的 GPU 分为一组，例如单个节点内或一个 NVSwitch 岛内的所有 GPU。然后，CollNet 在每组内部使用高吞吐算法（如环或本地树）聚合数据，再由每组指定的一个领导者 GPU 参与组间的第二级树归约，从而把跨组通信轮次降到最少。通过在全局树交换之上叠加一层本地归约，CollNet 既能让节点间传输保持低延迟，又能让节点内流量获得高带宽，因此在降低超大型多节点 GPU 集群的网络负载方面尤其有效。
+CollNet 是 NCCL 借助网络侧聚合（collective network）实现的分层集合操作，需要 NCCL SHARP 插件这类 CollNet 插件支持，在 NCCL_ALGO 中对应 CollnetDirect 与 CollnetChain。它首先把共享快速本地互连的 GPU 分为一组，例如单个节点内或一个 NVSwitch 岛内的所有 GPU，在组内聚合数据；再由每组的领导者 GPU 把数据交给网络，由 InfiniBand 交换机中的 SHARP 完成跨组归约，从而把跨组通信轮次降到最少。通过在网络归约之上叠加一层本地归约，CollNet 既能让节点间传输保持低延迟，又能让节点内流量获得高带宽，因此在降低超大型多节点 GPU 集群的网络负载方面尤其有效。
 
 **Parallel aggregated tree（PAT）**
 
-PAT 是 NCCL 将 ring 与 tree 算法流水线化后的混合算法。一旦张量的某个分段在其 GPU 树上完成归约，下一个分段就会以错峰、轮转（round-robin）的方式同时开始自己的树形归约。这种连续归约阶段的重叠让 PAT 能持续把链路打满，达到接近纯 ring all-reduce 的带宽；同时，它把每个分段的传输启动延迟限定在 O(log N)，与 tree 算法相近。实践中，PAT 会把一条大消息切分成多个块（chunk），先对第 1 块启动基于 tree 的 reduce-scatter，随后立即对第 2 块发起相同操作，以此类推。这种交错方式保证始终有传输在途，从而为大数据传输带来接近 ring 级别的吞吐量，同时为较小分段保留 tree 级别的延迟优势。这是一种“两全其美”的方案。
+PAT 是 NCCL 2.23 引入的算法，用于 all-gather 和 reduce-scatter，而不是 all-reduce。它是 Bruck 算法的一种变体，最初只支持每个节点一个 rank 的情形，能把网络步数降到 O(log N)，在大规模下显著降低中小消息的延迟。为了在降低延迟的同时尽量维持带宽，PAT 会把数据分块，以流水线方式同时推进多棵树上的传输，使始终有数据在途。它在 ring 的高带宽与 tree 的低延迟之间取得折中。
 
-与选择任何通信算法一样，NCCL 算法的选择通常取决于消息大小与拓扑。小消息（数十 MB 量级）更适合 tree 算法，因为步骤更少；大消息则更适合 ring 算法，因为它们能提供更好的带宽利用率。
+与选择任何通信算法一样，NCCL 算法的选择通常取决于消息大小与拓扑。小消息（例如 KB 到数 MB 量级）更适合 tree 算法，因为步骤更少；大消息则更适合 ring 算法，因为它们能提供更好的带宽利用率。
 
-默认情况下，NCCL 会根据集合操作类型、消息大小与拓扑自动选择最优算法。NCCL 支持对称内存优化和低延迟内核，可以在 NVLink 互连的系统上降低中小消息的 all-reduce 延迟，在某些情况下实测降幅可达约 7.6×。这些改进与 PAT 等算法一起，进一步降低了 NVL72 这类系统上的通信开销。
+默认情况下，NCCL 会根据集合操作类型、消息大小与拓扑自动选择最优算法。NCCL 支持对称内存优化和低延迟核函数，可以在 NVLink 互连的系统上降低中小消息的 all-reduce 延迟，在某些情况下实测降幅可达约 7.6×。这些改进与 PAT 等算法一起，进一步降低了 NVL72 这类系统上的通信开销。
 
 NCCL 的通信策略持续朝拓扑感知方向演进。例如，NCCL 可以利用 NVSwitch 的硬件多播（multicast）在一个 NVLink 域内实现单跳广播。这非常适合需要一次性把相同数据（例如更新后的模型权重）发送给所有 GPU 的场景。
 
-NCCL 还会利用最新的硬件特性。例如，它可以在 InfiniBand 上使用 SHARP，在基于 NVSwitch 的互连结构上使用 NVLink SHARP（NVLS）。配置 NCCL-SHARP 插件后，受支持的系统上 all-gather 和 reduce-scatter 等集合操作就能得到加速。
+NCCL 还会利用最新的硬件特性。例如，它可以在 InfiniBand 上使用 SHARP，在基于 NVSwitch 的互连结构上使用 NVLink SHARP（NVLS）。其中 InfiniBand SHARP 需要配置 NCCL-SHARP 插件，NVLS 则由 NCCL 原生支持；在受支持的系统上，它们能加速 all-reduce，以及 all-gather、reduce-scatter 等集合操作。
 
-此外，如前所述，NCCL 实现了 PAT 算法，兼具类 ring 的吞吐量与类 tree 的延迟。该算法把大消息切分成块，分析 GPU 与交换机的物理拓扑布局，并据此在不同的 CUDA 流上交错执行 reduce-scatter 与 all-gather 阶段。在硬件与网络支持的情况下，它能充分利用网络拓扑，兼得类 tree 的延迟与类 ring 的带宽。
+此外，如前所述，NCCL 实现了 PAT 算法，用于在大规模下降低 all-gather 与 reduce-scatter 的延迟。它把数据切分成块，并根据 GPU 与网络的拓扑安排各步传输，在硬件与网络支持的情况下，尽量兼顾类 tree 的低延迟与类 ring 的高带宽。
 
-默认情况下，NCCL 初始化通信器时会自动考察消息大小、互连拓扑与 GPU 代次，为每种集合操作和拓扑选出最快的算法与协议组合。不过，如果剖析工作负载后发现通信并非最优，例如跨节点延迟意外偏高，可以设置 `NCCL_ALGO` 环境变量（例如 `NCCL_ALGO=NVLSTree,PAT`），针对具体情况覆盖通信算法。这会强制 NCCL 在该通信器上使用特定算法。如果在代码中设置该变量，务必在调用 `ncclCommInitRank()` 之前完成设置。
+默认情况下，NCCL 在初始化通信器时探测互连拓扑与 GPU 代次，并在每次集合调用时根据操作类型和消息大小选出最快的算法与协议组合。不过，如果剖析工作负载后发现通信并非最优，例如跨节点延迟意外偏高，可以设置 `NCCL_ALGO` 环境变量（例如 `NCCL_ALGO=NVLSTree,PAT`），针对具体情况覆盖通信算法。这会强制 NCCL 在该通信器上使用特定算法。如果在代码中设置该变量，务必在调用 `ncclCommInitRank()` 之前完成设置。
 
 ### 数据并行分布式策略
 
@@ -640,13 +640,13 @@ NCCL 还会利用最新的硬件特性。例如，它可以在 InfiniBand 上使
 
 **数据并行（data parallelism，DP）**
 
-DP 是一套易于使用的 API，由单个进程（即单个 Python 线程）控制多块 GPU。该模块会自动把每个输入批次拆分到可用的 GPU 上，然后在每个分片上执行前向传播，把输出收集回主 GPU，并计算聚合后的损失。最后，在反向传播阶段，它把梯度收集回主 GPU，取平均，再广播回其他 GPU。
+DP 是一套易于使用的 API，由单个进程控制多块 GPU（内部为每块 GPU 起一个线程）。该模块会自动把每个输入批次拆分到可用的 GPU 上，然后在每个分片上执行前向传播，把输出收集回主 GPU，并计算聚合后的损失。在反向传播阶段，各副本的梯度会被归约（求和）到主 GPU 上，优化器只在主 GPU 上更新参数；下一次前向传播开始时，DP 再把更新后的参数复制到其他 GPU。
 
 在 `DataParallel` 中，整个训练循环只有一个进程，无需启动多个进程，因此更易于集成。DP 虽然使用了多线程，但在不同设备上发起操作时仍受 Python GIL（Global Interpreter Lock，全局解释器锁）的限制。因此，GPU 超过 2–4 块后，DP 的扩展性很差，单个 Python 线程成为瓶颈，GPU 利用率随之下降。此外，DP 的梯度收集步骤是同步的，不与计算重叠，行为类似于前面描述的“无重叠”场景。
 
 **完全分片数据并行（FSDP）**
 
-FSDP 在各 GPU 之间对激活、梯度和参数进行分片，无需保存完整的模型副本，从而大幅降低内存开销。对于超大规模模型，FSDP 常与张量并行、流水线并行等其他并行策略组合使用。
+FSDP 在各 GPU 之间对参数、梯度和优化器状态进行分片，无需保存完整的模型副本，从而大幅降低内存开销。对于超大规模模型，FSDP 常与张量并行、流水线并行等其他并行策略组合使用。
 
 > 第 13 章会讨论 FSDP，以及专家并行等其他超大规模训练技术。本节聚焦 DP 和 DDP，为后续章节中更复杂的内容打下基础。
 
@@ -656,7 +656,7 @@ DDP 为每块 GPU 设备使用一个进程，并依靠 NCCL 传递梯度。与�
 
 在反向传播阶段，梯度直接在各 GPU 之间交换，即执行 all-reduce。如前所述，这种 all-reduce 通信通常与反向计算重叠，这正是理想的情形。
 
-DDP 使用独立进程，彻底规避了 GIL 问题，通信则由 NCCL 高效的 C++ 内核完成。因此，在多 GPU 训练中，DDP 几乎总是优于 DP。事实上，PyTorch 开发者建议，任何正式的多 GPU 工作都应使用 `DistributedDataParallel` 而非 `DataParallel`，因为 DP 的 Python 线程受制于令人头疼的 GIL，往往会成为瓶颈。
+DDP 使用独立进程，彻底规避了 GIL 问题，通信则由 NCCL 高效的 C++ 核函数完成。因此，在多 GPU 训练中，DDP 几乎总是优于 DP。事实上，PyTorch 开发者建议，任何正式的多 GPU 工作都应使用 `DistributedDataParallel` 而非 `DataParallel`，因为 DP 的 Python 线程受制于令人头疼的 GIL，往往会成为瓶颈。
 
 下面回到前面的例子，这次在单节点上比较 DP 和 DDP。我们使用一个简单模型，分别测量 DP 和 DDP 的单个训练步。
 
@@ -702,13 +702,13 @@ optimizer.step()
 
 这里，`nn.DataParallel` 的前向传播把形状为 [512,1024] 的输入张量（矩阵）拆分成两个大小为 [256,1024] 的张量，一个发往 GPU 0，一个发往 GPU 1。在前面的代码中，通过 `model.cuda()`，GPU 0 和 GPU 1 都持有同一模型的副本。
 
-> 严格来说，模型最初只在 GPU 0 上，但第一次调用 `forward` 时，DP 会在执行计算前自动把模型复制到 GPU 1 以及其他参与计算的 GPU。
+> 严格来说，模型最初只在 GPU 0 上，但每次调用 `forward` 时，DP 都会在执行计算前把模型复制（replicate）到 GPU 1 以及其他参与计算的 GPU。
 
-随后，`DataParallel` 为每块 GPU 分配一个线程，把各副本的计算放入队列，在 GPU 0 和 GPU 1 上并行发起前向传播。然而，这些线程共享同一个 Python 进程，要争夺我们的“宿敌” GIL，因此内核发起（kernel-launch）调用在 Python 中是顺序执行的。所幸，已入队的 GPU 工作会在设备上并发运行。
+随后，`DataParallel` 为每块 GPU 分配一个线程，把各副本的计算放入队列，在 GPU 0 和 GPU 1 上并行发起前向传播。然而，这些线程共享同一个 Python 进程，要争夺我们的“宿敌” GIL，因此核函数启动（kernel launch）调用在 Python 中是顺序执行的。所幸，已入队的 GPU 工作会在设备上并发运行。
 
-前向传播完成后，`DataParallel` 会把每块 GPU 的输出收集到主设备（GPU 0）上计算损失。在反向传播阶段，它同样把所有副本的梯度收集并求和到 GPU 0 上，再把 GPU 0 上聚合好的梯度广播回其余 GPU（此例中为 GPU 1），然后执行优化器步骤。
+前向传播完成后，`DataParallel` 会把每块 GPU 的输出收集到主设备（GPU 0）上计算损失。在反向传播阶段，它把所有副本的梯度归约（求和）到 GPU 0 上，然后只在 GPU 0 上执行优化器步骤；更新后的参数要等下一次前向传播时，再复制到其余 GPU（此例中为 GPU 1）。
 
-这个 `DataParallel` 的例子有几点值得强调。GPU 0 额外承担了收集并求和所有梯度的工作。而且，每次梯度归约（GPU 1 → GPU 0 再返回）都是同步执行的，会阻塞反向传播的后续工作。这种设计带来两大代价：第一，Python 控制线程必须在每块设备上串行发起内核，增加了 CPU 侧开销；第二，梯度聚合没有与正在进行的计算重叠，GPU 0 可能成为性能瓶颈。下面看看 `DistributedDataParallel` 如何解决这些问题。
+这个 `DataParallel` 的例子有几点值得强调。GPU 0 额外承担了收集并求和所有梯度的工作。而且，每次梯度归约（GPU 1 → GPU 0）以及下一次前向前的参数复制（GPU 0 → GPU 1）都是同步执行的，会阻塞反向传播的后续工作。这种设计带来两大代价：第一，Python 控制线程必须在每块设备上串行启动核函数，增加了 CPU 侧开销；第二，梯度聚合没有与正在进行的计算重叠，GPU 0 可能成为性能瓶颈。下面看看 `DistributedDataParallel` 如何解决这些问题。
 
 切换到 `DistributedDataParallel` 后，我们为每块 GPU 启动一个进程，例如使用 `torch.multiprocessing.spawn`。每个进程持有完整的模型副本，处理批次中独立的一部分。在下面的例子中，批大小为 256，运行两个进程时有效总批大小仍为 512，与 `DataParallel` 的设置一致，以便公平比较：
 
@@ -786,7 +786,7 @@ srun --ntasks=$WORLD_SIZE --gpus-per-task=1 --nodes=$NNODES \
 DDP step took 30.00 ms
 ```
 
-具体数字会因环境而异，但 DDP 的迭代明显快于 DP。在这个例子中，两者处理的总数据量相同，DDP 却比 DP 快 33%。
+具体数字会因环境而异，但 DDP 的迭代明显快于 DP。在这个例子中，两者处理的总数据量相同，DDP 的迭代时间却比 DP 短约 33%，相当于速度提升到 1.5 倍。
 
 这一提升来自多个因素。首先，每个进程处理一半的批次，不存在 Python GIL 争用，真正实现了并行运行。其次，梯度通过 NCCL 执行 all-reduce，通信与反向计算得以重叠。此外，梯度无须额外拷贝到单块聚合 GPU（例如 GPU 0）再拷回，每块 GPU 的梯度都是直接交换并就地求平均。最后，通信工作分摊到参与 all-reduce 的所有 GPU 上，而不是压在负责聚合数据的单块 GPU 上。除此之外，还有许多其他因素。
 
@@ -887,7 +887,7 @@ _表 4-3. 避免重复的通信器 init/destroy 对每次迭代时间的影响_
 
 NCCL 通信器的初始化代价很高，因此在为模型并行和流水线并行定义进程子组时，要注意不要无意中创建新的 NCCL 通信器，而应在开始时用 PyTorch 的 `torch.distributed.new_group()` 一次性创建子通信器并复用。绝不要在每次迭代都创建和销毁通信器。
 
-如果确实需要创建多个通信器，例如运行时成员动态变化或分阶段初始化的场景，NCCL 提供了一套 C++ API，可以用 `ncclGroupStart()`、`ncclCommInitRank(...)` 和 `ncclGroupEnd()` 一并初始化多个通信器，大幅降低开销。
+如果确实需要创建多个通信器，例如运行时成员动态变化或分阶段初始化的场景，NCCL 提供了一套 C++ API，可以用 `ncclGroupStart()`、`ncclCommInitRank(...)` 和 `ncclGroupEnd()` 一并初始化多个通信器，大幅降低开销。要从已有通信器派生子通信器，还可以用 ncclCommSplit，开销比从头初始化更低。
 
 > 截至本文写作时，PyTorch 还不支持在不完全拆除通信器的前提下，于运行时进行完全动态的成员变更。所有 rank 必须以锁步（lockstep）方式调用创建和销毁操作，以防挂起。
 
@@ -907,31 +907,31 @@ NCCL 有许多环境变量，如 `NCCL_BUFFSIZE`、`NCCL_NSOCKS_PERTHREAD`、`NC
 
 > 只在调试期间临时修改性能关键的环境变量，并在恢复正常运行之前，务必把它们改回生产配置。
 
-另一个变量是 `NCCL_DEBUG`。设置 `NCCL_DEBUG=INFO` 或 `DEBUG` 可以记录 NCCL 操作日志，日志可能提示某些问题，例如回退到以太网。但额外的日志记录确实有开销。不要在生产环境以 `DEBUG` 级别运行，只在需要时使用。出于性能考虑，可以把该设置降到 `WARN`（默认）甚至 `VERSION`。后者除 NCCL 版本外不输出任何信息，但等到真正需要排障时（这一天迟早会来！），调试就会很困难。调优性能时，以下变量比较有用：
+另一个变量是 `NCCL_DEBUG`。设置 `NCCL_DEBUG=INFO` 或 `DEBUG`（NCCL 实际提供的最详细级别叫 TRACE）可以记录 NCCL 操作日志，日志可能提示某些问题，例如回退到以太网。但额外的日志记录确实有开销。不要在生产环境以 `DEBUG` 级别运行，只在需要时使用。出于性能考虑，可以把该设置降到 `WARN`（默认）甚至 `VERSION`。后者除 NCCL 版本外不输出任何信息，但等到真正需要排障时（这一天迟早会来！），调试就会很困难。调优性能时，以下变量比较有用：
 
-`NCCL_NSOCKS_PERTHREAD` 和 `NCCL_SOCKET_NTHREADS`。如前所述，如果有多张网卡或极高的网络带宽，增大这两个值可能有帮助。例如有两张网卡时，可以设置 `NCCL_NSOCKS_PERTHREAD=2`，让每个线程处理两个套接字，总共允许四条连接。默认值因平台和构建而异，关键在于：按照 NVIDIA 的建议，`NCCL_NSOCKS_PERTHREAD` 与 `NCCL_SOCKET_NTHREADS` 的乘积不得超过 64。
+`NCCL_NSOCKS_PERTHREAD` 和 `NCCL_SOCKET_NTHREADS`。这两个变量只作用于 TCP 套接字传输。如前所述，如果有多张网卡或极高的网络带宽，增大这两个值可能有帮助。例如有两张网卡时，可以设置 `NCCL_NSOCKS_PERTHREAD=2`，让每个线程处理两个套接字，总共允许四条连接。默认值因平台和构建而异，关键在于：按照 NVIDIA 的建议，`NCCL_NSOCKS_PERTHREAD` 与 `NCCL_SOCKET_NTHREADS` 的乘积不得超过 64。
 
 > 这个 64 是 NCCL 内置的上限，即每个通信器允许的 TCP 套接字连接总数，定义为 `NCCL_SOCKET_NTHREADS` \* `NCCL_NSOCKS_PERTHREAD` 的乘积，用于限制 CPU 和网络资源的占用，避免超出操作系统与硬件的限制。
 
-`NCCL_MIN_NCHANNELS` 和 `NCCL_MAX_NCHANNELS`。这两个变量控制 NCCL 可使用的子环（subring）数量。在条件允许时，NCCL 会把数据拆分到多个 ring 上，以并行利用多条 NVLink。建议保留默认设置。在带有 NVSwitch 的 GPU 系统上，NCCL 会根据拓扑和消息大小自动调优通道（channel）数量。此外，NCCL 会创建与通道数相同数量的子环，以匹配并发硬件链路的数量。每个通道对应一个用于通信的 CUDA block。因此，更多的通道会占用更多 GPU 资源。
+`NCCL_MIN_NCHANNELS` 和 `NCCL_MAX_NCHANNELS`。这两个变量控制 NCCL 可使用的子环（subring）数量。在条件允许时，NCCL 会把数据拆分到多个 ring 上，以并行利用多条 NVLink。建议保留默认设置。在带有 NVSwitch 的 GPU 系统上，NCCL 会根据拓扑和消息大小自动调优通道（channel）数量。此外，NCCL 会创建与通道数相同数量的子环，以匹配并发硬件链路的数量。每个通道对应一个用于通信的 CUDA block。因此，更多的通道会占用更多 GPU 资源。此外，新版本 NCCL 已弃用这两个变量，改用 NCCL_MIN_CTAS 和 NCCL_MAX_CTAS。
 
 `NCCL_TOPO_FILE`。可以将该变量指向一个描述系统拓扑的文件，引导 NCCL 做出合理的决策。这在复杂网络或云环境中很有用，因为 NCCL 在这些环境中可能无法正确检测拓扑。要获取 NCCL 在运行时检测到的拓扑，可以把 `NCCL_TOPO_DUMP_FILE` 设置为一个输出路径，然后查看生成的文件。
 
-`NCCL_MNNVL_ENABLE`。启用 NVIDIA 多节点 NVLink（MNNVL）。它面向支持多节点 NVLink 交换机的系统（例如 NVL72 GB200/GB300）的高速通信。
+`NCCL_MNNVL_ENABLE`。启用 NVIDIA 多节点 NVLink（MNNVL）。它面向支持多节点 NVLink 交换机的系统（例如 NVL72 GB200/GB300）的高速通信，并要求所有节点处于同一个配置完好的 IMEX 域。
 
-`NCCL_SHARP_DISABLE`。该设置控制是否使用 SHARP 进行在网聚合，稍后会讨论 SHARP。默认情况下，如果 SHARP 可用且作业配置为使用它，NCCL 就会启用。可以设置 `NCCL_SHARP_DISABLE=1` 显式禁用 SHARP，用于 A/B 测试和排障。
+`NCCL_SHARP_DISABLE`。它用来控制是否使用 SHARP 进行在网聚合，稍后会讨论 SHARP。需要注意，NCCL 官方文档中并没有 `NCCL_SHARP_DISABLE=1` 这样的开关，实际控制 SHARP 的变量是 NCCL_COLLNET_ENABLE（经 CollNet 插件使用 InfiniBand SHARP，默认关闭）和 NCCL_NVLS_ENABLE（控制 NVLink SHARP，在支持的系统上默认启用）。做 A/B 测试和排障时，应使用这两个变量显式开关 SHARP。
 
 总之，除非有证据表明某个可调参数确实有帮助，否则应使用默认值。如果确实修改了这些值，务必记录下来，并在升级到新的硬件和 NCCL 版本时持续确认其效果仍然有益。
 
 陷阱 #4：核实 NCCL 线程的 CPU-GPU NUMA 节点亲和性
 
-NCCL 会启动后台 CPU 线程，用于网络轮询和内核派发。用 `torch.multiprocessing` 或消息传递接口（Message Passing Interface，MPI）启动多个进程时，每个进程都会继承一个 CPU 亲和性掩码。该掩码可能覆盖全部核心；如果用 `taskset` 或 `numactl` 等工具做过绑定，则可能只覆盖其中一部分。
+NCCL 会启动后台 CPU 线程，用于网络代理（proxy）和轮询等工作。用 `torch.multiprocessing` 或消息传递接口（Message Passing Interface，MPI）启动多个进程时，每个进程都会继承一个 CPU 亲和性掩码。该掩码可能覆盖全部核心；如果用 `taskset` 或 `numactl` 等工具做过绑定，则可能只覆盖其中一部分。
 
 NCCL 通常会把线程分配到离其所服务 GPU 最近的核心上，但如果进程被固定在很少的几个核心上，NCCL 可能会把所有线程都挤到同一个核心，导致调度不佳、吞吐量低下。为防止这种情况，可以设置环境变量 `NCCL_IGNORE_CPU_AFFINITY=1`，让 NCCL 忽略继承的 CPU 亲和性掩码，把工作线程自由分布到本地 NUMA 域的各个核心上。推荐的做法是：先把每个 GPU 进程绑定到其所在 NUMA 域的 CPU 核心，再设置 `NCCL_IGNORE_CPU_AFFINITY=1`，由 NCCL 在这些核心内部微调线程的放置。
 
 设想一个有两个 NUMA 节点域和八块 GPU 的计算节点。如果 GPU 0–3 连接到第一个 CPU，GPU 4–7 连接到第二个 CPU，就应把 rank 0–3 绑定到第一组 CPU 核心，把 rank 4–7 绑定到第二组 CPU 核心，然后设置 `NCCL_IGNORE_CPU_AFFINITY=1`，忽略继承的 CPU 亲和性掩码。
 
-> 实践中，使用 `numactl` 或设置 `CUDA_DEVICE_ORDER` 和 `CUDA_VISIBLE_DEVICES` 有助于强制这种绑定。PyTorch 的启动工具会自动处理其中大部分工作，但最好还是核实一下。
+> 实践中，用 `numactl` 绑定 CPU，并设置 `CUDA_DEVICE_ORDER` 和 `CUDA_VISIBLE_DEVICES` 确保每个进程看到正确的 GPU，有助于落实这种绑定。PyTorch 的启动工具会自动处理其中大部分工作，但最好还是核实一下。
 
 还可以显式指定拓扑文件，进一步降低延迟、提升吞吐量。如果不想手动固定进程，可以依靠 MPI 运行时绑定或作业调度器选项（例如 SLURM 的 `--cpu-bind`），确保每个 rank 运行在正确的核心上。
 
@@ -970,7 +970,7 @@ _表 4-4. Llama 3 405B 预训练 54 天期间意外中断的根因归类（sourc
 | CPU                              | 主机                  | 2                  | 0.5%               |
 | 系统内存                         | 主机                  | 2                  | 0.5%               |
 
-启用 `NCCL_ASYNC_ERROR_HANDLING=1` 可以让 NCCL 在出错时异步中止，从而提升容错能力，但可能带来轻微的开销。近期版本的 PyTorch 在调用 `init_process_group` 时会默认设置该项。不过，为了清晰和可复现，最好仍显式设置这个值。
+启用 `NCCL_ASYNC_ERROR_HANDLING=1` 可以让 PyTorch 在 NCCL 出错或超时时异步中止通信器，从而提升容错能力，但可能带来轻微的开销。这是 PyTorch 读取的环境变量，新版本中已更名为 TORCH_NCCL_ASYNC_ERROR_HANDLING。近期版本的 PyTorch 在调用 `init_process_group` 时会默认启用该机制。不过，为了清晰和可复现，最好仍显式设置这个值。
 
 > 绝不要依赖默认值，始终显式设置！默认值有时会随版本变化，而一旦变化，问题极难调试。在初始化时显式设置这些值，可以避免因版本不同而产生的行为差异。
 
@@ -980,7 +980,7 @@ _表 4-4. Llama 3 405B 预训练 54 天期间意外中断的根因归类（sourc
 
 ### 剖析与调试 NCCL
 
-NCCL 支持异步错误处理，并能在网络错误等情况下进行故障转移（failover）。要启用异步错误处理，可以设置环境变量 NCCL_ASYNC_ERROR_HANDLING=1。调试 NCCL 时，务必同时启用 NCCL_DEBUG=WARN 或 INFO，以便排查 rank 不匹配、socket 配置错误等常见问题。
+PyTorch 为 NCCL 提供了异步错误处理：检测到网络错误或超时后中止通信器，以便上层重启作业（NCCL 本身并不会自动做故障转移）。要启用异步错误处理，可以设置环境变量 NCCL_ASYNC_ERROR_HANDLING=1（新版本中为 TORCH_NCCL_ASYNC_ERROR_HANDLING）。调试 NCCL 时，务必同时启用 NCCL_DEBUG=WARN 或 INFO，以便排查 rank 不匹配、socket 配置错误等常见问题。
 
 调试 NCCL 时还可以使用 NCCL profiler 插件 API。它可以监控 GPU 通信的内部时间线，精准定位系统中滞后的设备或瓶颈。这套 API 正是为了解决随 GPU 集群规模扩大而越来越难诊断的性能问题而设计的。
 
@@ -988,7 +988,7 @@ NCCL profiler 插件可以通过 NCCL_PROFILER_PLUGIN 接口动态加载，并�
 
 NVIDIA 创建这套灵活的 API，是为了简化第三方剖析工具（如 PyTorch Kineto）与 NCCL 的集成，并确保在运行时以清晰、分层、低开销的方式监控和捕获复杂的通信活动。如果未启用 NCCL 插件，PyTorch 的 Kineto 也可以借助 CUPTI 和 NVTX 来采集 NCCL 活动。
 
-> NCCL profiler 插件随 NVIDIA 的工具以及 PyTorch/Kineto 剖析器等第三方剖析器一同提供，可用于生成 all-reduce 操作的时间线视图。
+> NCCL 源码中提供了 profiler 插件的示例实现，PyTorch Kineto 等第三方剖析器也在集成这套接口，可用于生成 all-reduce 操作的时间线视图。
 
 加载后，NCCL profiler 插件会配置一个事件激活掩码（event activation mask）。这是一个 32 位整数，每一位对应一种 NCCL 事件，例如分组事件、集合事件、点对点事件以及各种与 proxy 相关的操作。这种结构天然构成了事件层级，有助于清晰地呈现详细的性能信息，快速定位问题。
 
@@ -1000,13 +1000,13 @@ stopEvent 回调标记一个事件的完成，以便回收其资源。recordEven
 
 使用支持在网计算（in-network computing）的高级网络硬件时，例如 NVIDIA 的可扩展分层聚合归约协议（Scalable Hierarchical Aggregation and Reduction Protocol，SHARP），可以把集合操作的一部分卸载到网络本身，获得额外的性能提升。
 
-SHARP 是一种 InfiniBand 在网归约技术，与 Quantum 系列 InfiniBand 交换机配合使用，需借助 NCCL-SHARP 插件。在 NVLink 域中，与之类似的能力是 NVLink SHARP（NVLS），它在 NVSwitch 结构（fabric）内部卸载集合操作。在现代 NVLink Switch 域（如 NVL72）中，NVLS 加速集合操作，并支持在整个域内高效地执行 all-to-all 和 broadcast（例如 72-GPU 的 NVL72 域）。
+SHARP 是一种 InfiniBand 在网归约技术，与 Quantum 系列 InfiniBand 交换机配合使用，需借助 NCCL-SHARP 插件。在 NVLink 域中，与之类似的能力是 NVLink SHARP（NVLS），它在 NVSwitch 结构（fabric）内部卸载集合操作。在现代 NVLink Switch 域（如 NVL72）中，NVLS 加速 all-reduce 等集合操作，并借助硬件多播支持在整个域内高效地执行 broadcast 和 all-gather（例如 72-GPU 的 NVL72 域）。
 
 具体而言，SHARP 让 all-reduce 之类的集合操作可以部分由网络结构完成计算。多个 GPU 的数据流入交换机时，交换机会对数据进行归约/聚合（例如求和），再分发部分归约的结果。这样，各 GPU 之间无需冗余地传输大量中间结果，每个 GPU 需要处理的数据总量减少，大型 MPI 和 NCCL 集合操作的延迟随之降低。
 
 具体来说，对于环形 reduce-scatter 操作，每个 GPU 通常要在 (n−1) 跳中接收 B (n−1)/n 字节。而借助在网归约，交换机只向每个 GPU 聚合并返回 B/n。这使得每个端点的接收量为完整环形方案的 1/(n−1)。
 
-对于 all-gather 操作，NVLS 的硬件多播（multicast）让每个 GPU 只需发送一次自己的 B/n 分段，由网络负责复制。与完整环形方案相比，发送方的数据量减少了 1/(n−1)。如果再把多播 all-gather 与在网 reduce-scatter 重叠起来，带宽受限阶段的端到端时间可以缩短约 1/2，因为聚合和复制工作由网络而非端点完成。此时，一次分片交换的有效墙钟时间取两个操作中的较大者，而不是二者之和。
+对于 all-gather 操作，NVLS 的硬件多播（multicast）让每个 GPU 只需发送一次自己的 B/n 分段，由网络负责复制。与完整环形方案相比，发送方的数据量降为原来的 1/(n−1)。如果再把多播 all-gather 与在网 reduce-scatter 重叠起来，带宽受限阶段的端到端时间可以缩短约 1/2，因为聚合和复制工作由网络而非端点完成。此时，一次分片交换的有效墙钟时间取两个操作中的较大者，而不是二者之和。
 
 简而言之，NVLS 让每个端点处理的数据更少、串行跳数更少，从而获得更高的有效带宽，并缩短分片式训练/推理阶段的停顿时间。
 
@@ -1016,7 +1016,7 @@ SHARP 是一种 InfiniBand 在网归约技术，与 Quantum 系列 InfiniBand �
 
 在拥有大量 GPU 和计算节点、网络往往成为瓶颈的大规模场景下，SHARP 的收益更为明显。在两到四个 GPU 计算节点的小集群上，性能提升可能并不显著；但在 32 个节点上，SHARP 可以减少整体通信步数，大幅降低集合操作的延迟。
 
-> SHARP 默认不启用，必须通过插件选择或策略进行配置。可以用 NCCL_SHARP_DISABLE=1 禁用它，通过 A/B 测试验证其性能影响。不过，建议保持启用，以改善大规模场景下的 all-reduce 延迟。
+> InfiniBand SHARP 默认不启用，需要加载 CollNet 插件（如 NCCL SHARP 插件）并设置 NCCL_COLLNET_ENABLE=1。做 A/B 测试时，把它设回 0 即可验证 SHARP 的性能影响。不过，建议保持启用，以改善大规模场景下的 all-reduce 延迟。
 
 使用 SHARP 通常无需修改代码。可以查看 NCCL 日志（NCCL_DEBUG=INFO）确认 SHARP 是否在使用，如果正在使用，日志中会提到它。此外，还可以用 ibv_devinfo 等诊断工具检查设备是否支持 SHARP。
 
@@ -1044,7 +1044,7 @@ NIXL 的设计初衷正是加速大规模 LLM 的分布式与分离式推理（d
 
 > 分离式推理和 NIXL 是在多节点集群上高效服务巨型模型的最佳实践。
 
-NIXL 是 NVIDIA 开源 Dynamo 推理引擎的核心组件之一。NIXL 简化了一对一和一对少的数据传输，例如以最小的延迟和开销搬运各分离阶段共享的键值（key-value，KV）缓存。它与主要用于多对多集合操作的 NCCL 形成互补。
+NIXL 是 NVIDIA 开源 Dynamo 推理框架的核心组件之一。NIXL 简化了一对一和一对少的数据传输，例如以最小的延迟和开销搬运各分离阶段共享的键值（key-value，KV）缓存。它与主要用于多对多集合操作的 NCCL 形成互补。
 
 NIXL 提供了一套一致的异步 API，用于在 GPU、CPU、SSD 和共享网络存储之间搬运数据。对于每一块待搬运的缓存数据，它总会选择最快的路径进行放置。图 4-5 以 NVIDIA Dynamo 的 KV Cache Manager 为例展示了这一层级，KV Cache Manager 借助 NIXL 为每次 KV 缓存传输选择当前可用的最快路径。
 
@@ -1092,7 +1092,7 @@ NIXL 提供了一条直接通道，可以跨计算节点乃至跨机架，把数
 
 NIXL 以高带宽运行，并尽可能地将通信与计算重叠。这让目标 GPU 可以在接收来自源 GPU 的 KV 缓存的同时，开始生成下一组 token。
 
-此外，NIXL 不依赖特定的互连（interconnect-agnostic）。GPU 位于同一计算节点时，它会使用 NVLink，同一计算节点内也会使用 NVSwitch；跨节点时使用带 RDMA 的 InfiniBand 或以太网；必要时甚至使用 PCIe 或 NVMe。与 NCCL 类似，NIXL 总会选择最快的互连传输数据。它还能以统一的方式在不同内存层级之间传输，涵盖 GPU HBM、CPU DRAM，甚至 NVMe SSD！
+此外，NIXL 不依赖特定的互连（interconnect-agnostic）。GPU 位于同一计算节点或同一 NVLink 域（例如 NVL72 机架）时，它会使用 NVLink/NVSwitch；跨节点时使用带 RDMA 的 InfiniBand 或以太网；必要时甚至使用 PCIe 或 NVMe。与 NCCL 类似，NIXL 总会选择最快的互连传输数据。它还能以统一的方式在不同内存层级之间传输，涵盖 GPU HBM、CPU DRAM，甚至 NVMe SSD！
 
 ### 带回调的 NIXL 异步 API
 
@@ -1108,7 +1108,7 @@ NIXL 在不同层级之间高效搬运数据，例如 GPU HBM、CPU 内存（DRA
 
 在底层，NIXL 隐藏了所有这些复杂性：用 registerMem 注册内存，用 trim 获取传输描述符，用 prepXfer 准备非阻塞请求，再用 postXfer 提交。NIXL 会决定是执行直接的 PCIe 或 NVLink 拷贝、一次 RDMA 传输，还是像 GPUDirect Storage 这样的存储路径。
 
-NIXL 库是非阻塞的，它返回一个请求句柄，通过 checkXfer 轮询该句柄即可判断传输是否完成。这种模式以极小的 CPU 开销实现了通信与计算的重叠。借助 NIXL 的非阻塞 API，下游 kernel 可以直接使用传入的数据，而不必阻塞等待传输本身。例如，KV 缓存块一到达，目标 GPU 就可以开始处理，即使其余的块仍在传输途中。
+NIXL 库是非阻塞的，它返回一个请求句柄，通过 checkXfer 轮询该句柄即可判断传输是否完成。这种模式以极小的 CPU 开销实现了通信与计算的重叠。借助 NIXL 的非阻塞 API，下游核函数可以直接使用传入的数据，而不必阻塞等待传输本身。例如，KV 缓存块一到达，目标 GPU 就可以开始处理，即使其余的块仍在传输途中。
 
 nixlAgent 是 NIXL 的核心传输对象。它封装了端点配置、内存注册和后端选择，还管理元数据、连接信息，以及与其他 agent 之间往来的异步传输请求。
 
@@ -1222,7 +1222,7 @@ int main() {
 
 这里，NIXL agent 用名称和一份配置进行初始化。内存用 registerMem 注册，再用 trim 转为传输描述符。从 srcAgent 到 dstAgent 的非阻塞写操作用 prepXfer 准备、用 postXfer 提交。传输进行期间，程序继续执行其他工作。程序用 checkXfer 轮询请求句柄检测完成情况，请求仍在进行时让出（yield）线程。传输成功后，用 releaseReqH 释放句柄，并注销内存注册。
 
-在内部，NIXL 使用 Unified Communication X（UCX）进行底层传输。UCX 是一个 HPC 库，在 InfiniBand、TCP、共享内存等各种互连之上提供统一的 API。NIXL 还使用 GPUDirect RDMA 和 InfiniBand GPUDirect Async（IBGDA），让 GPU 无需 CPU 参与即可发起传输。这是一项重要的优化，因为在较老的系统中，即便数据路径是纯粹的 RDMA，也可能需要 CPU 来启动传输。IBGDA 把这一发起动作卸载给了 GPU/网卡，从而进一步降低延迟。
+在内部，NIXL 采用可插拔的传输后端，网络传输默认使用 Unified Communication X（UCX）。UCX 是一个 HPC 库，在 InfiniBand、TCP、共享内存等各种互连之上提供统一的 API。NIXL 还利用 GPUDirect RDMA，并且在支持的后端上可以借助 InfiniBand GPUDirect Async（IBGDA）让 GPU 无需 CPU 参与即可发起传输。这是一项重要的优化，因为在较老的系统中，即便数据路径是纯粹的 RDMA，也可能需要 CPU 来启动传输。IBGDA 把这一发起动作交给了 GPU 和网卡，从而进一步降低延迟。
 
 NIXL 另一个有趣的特性是避免暂存缓冲区之类的不必要拷贝。例如，数据位于可分页（pageable）的 CPU 内存中时，它会把数据固定（pin），防止被换出；数据位于 GPU 内存中时，则直接发送。换句话说，NIXL 会尽量避免先把数据拷贝到中间主机缓冲区、再传输到目的地的做法。
 
@@ -1240,7 +1240,7 @@ NIXL 的设计动机与处理 LLM 推理中大内存的最佳实践密切相关�
 
 此外，凭借 900 GB/s 的 NVLink-C2C 互连，基于 ARM 的 Grace Hopper Superchip 的 TTFT 延迟比前面所述基于 x86、非超级芯片的 H100 版本快 2×。这一加速如图 4-10 所示。
 
-这些可观的收益，源自 NIXL 软件与 NVIDIA 超级芯片硬件的协同设计。NIXL 正是着眼于这些数字而设计的，它把传输成本保持在较低水平，使 KV 缓存卸载成为可行的方案。后续章节会介绍，KV 缓存卸载是大规模推理部署的关键一环，对于受内存容量限制的超大 LLM 尤其如此。
+这些可观的收益源自 KV 缓存卸载软件与 NVIDIA 超级芯片硬件的协同设计（NVIDIA 公布的这组数据基于 TensorRT-LLM 的 KV 缓存卸载）。NIXL 的设计目标正是让这类卸载的传输成本保持在较低水平，使 KV 缓存卸载成为可行的方案。后续章节会介绍，KV 缓存卸载是大规模推理部署的关键一环，对于受内存容量限制的超大 LLM 尤其如此。
 
 ![图 4-10. 由于借助 900 GB/s 的 NVLink-C2C 互连进行 KV 缓存卸载，基于 ARM 的 Grace Hopper Superchip 相比基于 x86 的 H100 GPU 系统在 TTFT 上获得 2× 加速（source: https://oreil.ly/zf6rF)](../images/figure-4-10.png)
 
@@ -1248,9 +1248,9 @@ NIXL 的设计动机与处理 LLM 推理中大内存的最佳实践密切相关�
 
 ### NIXL 与 NVIDIA Dynamo 等高性能推理系统
 
-对于 NVIDIA Dynamo（同样于 2025 年初发布）这样的分布式推理系统，NIXL 对性能的影响非常大。根据 NVIDIA 的内部测试，开源的 NVIDIA Dynamo 框架在使用一个 72-GPU 的 Blackwell NVL72 机架时，借助 NIXL 在一个约 680B 参数的 LLM 上实现了高达 30× 的推理吞吐提升。
+对于 NVIDIA Dynamo（同样于 2025 年初发布）这样的分布式推理系统，NIXL 对性能的影响非常大。据 NVIDIA 公布的测试结果，开源的 NVIDIA Dynamo 框架在 72-GPU 的 GB200 NVL72 机架上运行 DeepSeek-R1（6710 亿参数）时，每块 GPU 的推理吞吐最高提升约 30 倍。这一提升来自分离式服务等多项优化的组合，NIXL 是其中让 KV 缓存高效传输的关键一环。
 
-在节点之间搬移数 GB 的上下文数据，曾经是一大延迟障碍，如今借助 NIXL 已成为相对快速的异步操作。后面的章节会深入介绍 NVIDIA Dynamo、TensorRT、vLLM 以及它们各自的模型推理优化。
+在节点之间搬移数 GB 的上下文数据，曾经是一大延迟障碍，如今借助 NIXL 已成为相对快速的异步操作。后面的章节会深入介绍 NVIDIA Dynamo、TensorRT-LLM、vLLM 以及它们各自的模型推理优化。
 
 ### NCCL 与 NIXL 对比
 
