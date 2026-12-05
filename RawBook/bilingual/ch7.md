@@ -36,7 +36,7 @@ In the uncoalesced case, each thread in a warp loads from scattered addresses. T
 
 For example, if a warp’s first thread starts at an address that isn’t 128-byte aligned, the warp’s memory request will cross a cache-line boundary, often resulting in two 128-byte transactions instead of one. In that case the warp may fetch an extra sector beyond the optimal four sectors, for a total of five sectors across the two lines. This is a waste of bandwidth. Whether a misaligned, contiguous 128-byte warp load touches 5× 32 B sectors or 8× 32 B sectors depends on the start offset. Aligned accesses keep it to 4× 32 B sectors.
 
-例如，如果 warp 的第一个线程从非 128 字节对齐的地址开始，该 warp 的内存请求就会跨越缓存行边界，往往产生两个而不是一个 128 字节事务。这时 warp 可能会在最优的四个扇区之外多取一个扇区，两条缓存行上共取五个扇区，浪费了带宽。一个未对齐但连续的 128 字节 warp 加载会涉及 5 个还是 8 个 32 B 扇区，取决于起始偏移量；对齐的访问则只涉及 4 个 32 B 扇区。
+例如，如果 warp 的第一个线程从非 128 字节对齐的地址开始，该 warp 的内存请求就会跨越缓存行边界，往往产生两个而不是一个 128 字节事务。这时 warp 可能会在最优的四个扇区之外多取一个扇区，两条缓存行上共取五个扇区，浪费了带宽。一个未对齐但连续的 128 字节 warp 加载，如果起始地址仍按 32 字节对齐，会涉及 4 个扇区但分属两条缓存行；否则会涉及 5 个 32 B 扇区。对齐的访问只涉及一条缓存行上的 4 个 32 B 扇区。
 
 In the coalesced case, however, threads load from consecutive addresses combined into a single wide transaction. Figure 7-1 compares coalesced and uncoalesced memory access.
 
@@ -240,7 +240,7 @@ This PyTorch snippet uses torch.index_select with a strided index pattern, which
 
 This does not allow a single wide transaction and instead generates 32 separate loads. Each thread loads a value from inp that is far apart in memory from the value loaded by the next thread, which prevents coalescing. Figure 7-3 shows the coalesced versus strided access pattern—as well as random access.
 
-这样就无法用单个宽事务完成，而是生成 32 次独立的加载。每个线程从 inp 加载的值与相邻线程加载的值在内存中相距很远，因此无法合并。图 7-3 展示了合并访问、跨步访问以及随机访问模式。
+这样就无法用单个宽事务完成；步长较大时，最坏情况下 warp 中每个线程各需一个独立的 32 字节扇区，相当于 32 次独立的加载。每个线程从 inp 加载的值与相邻线程加载的值在内存中相距很远，因此无法合并。图 7-3 展示了合并访问、跨步访问以及随机访问模式。
 
 ![Figure 7-3. Coalesced, strided, and random memory access patterns](../images/figure-7-3.png)
 
@@ -442,11 +442,11 @@ In summary, by aligning each warp’s threads on successive addresses, the GPU�
 
 And with that, you’ve seen how coalescing reshapes your thread-to-address mapping so an entire warp’s loads line up on the GPU’s 128-byte segments. However, even a fully coalesced warp still issues 32 individual 4-byte reads under the hood, one per thread, forcing the hardware to stitch them back together into each 128-byte transaction.
 
-至此，我们已经看到合并如何改变线程到地址的映射，使整个 warp 的加载对齐到 GPU 的 128 字节段上。然而，即便是完全合并的 warp，底层仍会发出 32 次独立的 4 字节读取（每个线程一次），硬件必须把它们拼合成 128 字节事务。
+至此，我们已经看到合并如何改变线程到地址的映射，使整个 warp 的加载对齐到 GPU 的 128 字节段上。然而，即便是完全合并的 warp，每条加载指令也只为每个线程取回 4 字节，一条指令最多填满一条 128 字节缓存行，搬运同样多的数据需要更多条加载指令。
 
 To eliminate that last layer of inefficiency, we turn to vectorized memory access: having each thread fetch a wider, aligned chunk (e.g., a 16-byte float4) in a single instruction so that a coalesced warp issues exactly four 128-byte transactions, not 32. Let’s dive into how to pack your per-thread loads into CUDA’s built-in vector types.
 
-要消除这最后一层低效，就要采用向量化内存访问：让每个线程用一条指令取回更宽的对齐数据块（例如 16 字节的 float4），使合并后的 warp 恰好发出四个 128 字节事务，而不是 32 个。下面深入介绍如何把每个线程的加载打包成 CUDA 的内建向量类型。
+要消除这最后一层低效，就要采用向量化内存访问：让每个线程用一条指令取回更宽的对齐数据块（例如 16 字节的 float4），使合并后的 warp 用一条指令搬运 512 字节（四个 128 字节事务），而标量加载每条指令只能搬运 128 字节。下面深入介绍如何把每个线程的加载打包成 CUDA 的内建向量类型。
 
 ## Vectorized Memory Access
 
@@ -454,11 +454,11 @@ To eliminate that last layer of inefficiency, we turn to vectorized memory acces
 
 While memory coalescing is a runtime hardware optimization on NVIDIA GPUs, vectorized memory access is a compile-time strategy in which each load or store instruction explicitly fetches multiple contiguous elements (e.g., float4, or 16 bytes) per thread. This reduces instruction count and eliminates stitching overhead.
 
-内存合并是 NVIDIA GPU 在运行时进行的硬件优化，向量化内存访问则是编译期的策略：每条加载或存储指令显式地为每个线程取回多个连续元素（例如 float4，即 16 字节），既减少了指令数量，又消除了拼合开销。
+内存合并是 NVIDIA GPU 在运行时进行的硬件优化，向量化内存访问则是编译期的策略：每条加载或存储指令显式地为每个线程取回多个连续元素（例如 float4，即 16 字节），从而减少了指令数量。
 
 Efficient global‐memory access on Blackwell relies on matching your loads to the GPU’s native 128-byte transaction size. When each thread reads only a 4-byte float, a 32-thread warp still has to stitch together 32 4-byte requests to fill one 128-byte line.
 
-在 Blackwell 上，要高效访问全局内存，加载就要与 GPU 原生的 128 字节事务大小相匹配。每个线程只读取一个 4 字节的 float 时，32 线程的 warp 仍要把 32 个 4 字节请求拼合起来，才能填满一条 128 字节缓存行。
+在 Blackwell 上，要高效访问全局内存，加载就要与 GPU 原生的 128 字节事务大小相匹配。每个线程只读取一个 4 字节的 float 时，32 线程的 warp 一条加载指令只能填满一条 128 字节缓存行。
 
 In ideal coalesced cases, a warp that reads 32 4-byte words aligned to a 128-byte boundary maps to exactly four 32-byte sectors. Nsight Compute captures this waste in the average sectors per request metric, which can climb well above 4.0 when your accesses are misaligned, strided, or scattered. As such, you’ll see Global Memory Load Efficiency drop as bandwidth goes underutilized.
 
@@ -502,7 +502,7 @@ warp 中全部 32 个线程各发出一次 float4 加载时，合计取回 32 ×
 
 Compared to an unaligned or strided case that can inflate sector counts, vectorized float4 loads reduce per-thread load instructions by 4×. This helps maintain the ideal 4.0 sectors per request when alignment is satisfied.
 
-未对齐或跨步的访问可能导致扇区数膨胀，相比之下，向量化的 float4 加载让每线程的加载指令减少了 4×。在满足对齐要求时，这有助于保持每次请求 4.0 个扇区的理想值。
+未对齐或跨步的访问可能导致扇区数膨胀，相比之下，向量化的 float4 加载让每线程的加载指令减少了 4×。在满足对齐要求时，每条缓存行的 4 个扇区都被充分利用；由于一次请求覆盖四条缓存行，Nsight Compute 报告的每次请求扇区数相应为 16。
 
 > High-level GPU compilers like the PyTorch compiler can often generate vectorized memory operations when alignment and contiguity requirements are met. You can encourage this behavior by using per-thread tiles that match vector widths. As such, frameworks can usually achieve a similar reduction in memory transactions under the hood. However, it’s still beneficial to align data properly from the start.
 
@@ -931,7 +931,7 @@ This optimization trimmed the kernel execution runtime by roughly 3.5× from 4.2
 
 The average sectors per request drops toward the 4.0 sector-per-line ideal value. This indicates that each 128-byte line is fully utilized. Each warp-wide float4 instruction issues four aligned 128-byte transactions to move 512 bytes. As such, every transaction is fully utilized.
 
-每次请求的平均扇区数下降并趋近每缓存行 4.0 个扇区的理想值，表明每条 128 字节缓存行都被完全利用。每条 warp 级（warp-wide）float4 指令发出四个对齐的 128 字节事务，搬运 512 字节，因此每个事务都被完全利用。
+每次请求涉及的扇区数达到理想值：每条 128 字节缓存行的 4 个扇区都被完全利用（一条 float4 指令覆盖四条缓存行，因此每次请求共 16 个扇区）。每条 warp 级（warp-wide）float4 指令发出四个对齐的 128 字节事务，搬运 512 字节，因此每个事务都被完全利用。
 
 The reduction in memory requests and the replacement of four scalar loads with one vector load increase global memory load efficiency from 28% to 97% and raise sustained DRAM throughput from about 25% to about 90% of peak. In this case, warps are doing far fewer memory operations and get more data with each operation, so they spend much less time waiting on memory and more time executing useful work. The end result is a significantly faster kernel.
 
@@ -995,7 +995,7 @@ A common performance pitfall is repeatedly reading the same data from global mem
 
 For example, a naive matrix multiplication of size _N_ × _N_ might load each element of matrix A from HBM _N_ times, once for each row of B it multiplies with. This results in N–1 redundant loads per element. And on Blackwell, which can easily execute tens of teraFLOPS (TFLOPS), redundant loads can waste memory bandwidth, which could otherwise be feeding more math operations to the GPU SMs.
 
-例如，对于 *N* × *N* 的朴素矩阵乘法，矩阵 A 的每个元素可能要从 HBM 加载 *N* 次，与 B 的每一行相乘时各加载一次，导致每个元素有 N–1 次冗余加载。Blackwell 能轻松达到数十 teraFLOPS（TFLOPS），冗余加载浪费的内存带宽本可以为 GPU SM 上更多的数学运算供给数据。
+例如，对于 *N* × *N* 的朴素矩阵乘法，不考虑缓存时，矩阵 A 的每个元素可能要从 HBM 加载 *N* 次，与 B 的每一列相乘时各加载一次，导致每个元素有 N–1 次冗余加载。Blackwell 能轻松达到数十 teraFLOPS（TFLOPS），冗余加载浪费的内存带宽本可以为 GPU SM 上更多的数学运算供给数据。
 
 Tiling eliminates this waste by having each thread block pull a small submatrix (a _tile_) of A and B into shared memory exactly once. It then reuses the cached values across all threads for multiple multiply-accumulate operations. In our next example, we’ll use a 32 × 32 tile, which is a common choice that fits well in shared memory.
 
@@ -1523,7 +1523,7 @@ For a 64 × 64 tile size, you need the following: four accumulator registers (on
 
 For a 64 × 64 tile size, 22 registers per thread are needed for a total of 22,528 registers for a 32 × 32 thread block (1,024 threads). In this case, you can only fit up to two thread blocks per Blackwell SM. This translates to a maximum occupancy of only 2,048 threads—hitting the SM’s thread limit with only two blocks (out of the 16 maximum concurrent blocks per SM).
 
-对于 64 × 64 的瓦片尺寸，每线程需要 22 个寄存器，一个 32 × 32 线程块（1,024 个线程）总共需要 22,528 个寄存器。在这种情况下，每个 Blackwell SM 最多只能容纳两个线程块，即最大占用率只有 2,048 个线程：只用两个线程块（每个 SM 最多可并发 16 个线程块）就达到了 SM 的线程上限。
+对于 64 × 64 的瓦片尺寸，每线程需要 22 个寄存器，一个 32 × 32 线程块（1,024 个线程）总共需要 22,528 个寄存器。在这种情况下，每个 Blackwell SM 最多只能容纳两个线程块，即最大占用率只有 2,048 个线程：只用两个线程块（每个 SM 最多可并发 32 个线程块）就达到了 SM 的线程上限。
 
 A reduction in concurrent thread blocks caused by using a larger tile size will lower occupancy and hurt performance if you exceed the hardware’s limits. In practice, your tile dimensions must fit within the GPU’s shared-memory and register budgets to maintain high occupancy and throughput.
 
@@ -1531,7 +1531,7 @@ A reduction in concurrent thread blocks caused by using a larger tile size will 
 
 For a Blackwell GPU with ~228 KB of allocatable shared memory per SM, a 64 × 64 tile (~16 KB per input matrix tile) might still fit, but doubling the tile dimensions squares the reuse factor while quadrupling shared memory usage. There are diminishing returns and possible trade-offs.
 
-对于每个 SM 约有 228 KB 可分配共享内存的 Blackwell GPU，64 × 64 的瓦片（每个输入矩阵瓦片约 16 KB）也许仍放得下，但瓦片维度翻倍时，复用系数按平方增长，共享内存用量也增至四倍。这其中存在收益递减，也可能需要权衡取舍。
+对于每个 SM 约有 228 KB 可分配共享内存的 Blackwell GPU，64 × 64 的瓦片（每个输入矩阵瓦片约 16 KB）也许仍放得下，但瓦片维度翻倍时，复用系数只翻倍，共享内存用量却增至四倍。这其中存在收益递减，也可能需要权衡取舍。
 
 It is recommended to experiment with different tile dimensions to balance on-chip reuse against resource limits. A 32 × 32 tile is a solid starting point on modern NVIDIA GPUs, but depending on your shared-memory and register usage, you may find that a slightly smaller or larger tile delivers better throughput.
 
@@ -1551,7 +1551,7 @@ It’s worth noting that the tiling techniques we applied manually are exactly w
 
 In fact, NVIDIA’s optimized cuBLAS and cuDNN libraries use similar blocking strategies at the thread, warp, and block levels to achieve near-peak throughput. NVIDIA even announced a Python-first API in early 2025 called cuTile that lets programmers describe these tile shapes in a more convenient Pythonic way. In fact, NVIDIA has developed a Tile-based intermediate representation (IR) called TileIR to support cuTile and facilitate automatic compilation and tuning.
 
-实际上，NVIDIA 优化的 cuBLAS 和 cuDNN 库也在线程、warp 和线程块层面使用类似的分块策略，以达到接近峰值的吞吐量。NVIDIA 还在 2025 年初宣布了一个 Python 优先的 API，名为 cuTile，让程序员能以更便捷的 Python 风格描述这些瓦片形状。为支持 cuTile 并便于自动编译与调优，NVIDIA 还开发了一种基于瓦片的中间表示（intermediate representation，IR），名为 TileIR。
+实际上，NVIDIA 优化的 cuBLAS 和 cuDNN 库也在线程、warp 和线程块层面使用类似的分块策略，以达到接近峰值的吞吐量。NVIDIA 还在 2025 年宣布了一个 Python 优先的 API，名为 cuTile（随 CUDA 13.1 正式发布），让程序员能以更便捷的 Python 风格描述这些瓦片形状。为支持 cuTile 并便于自动编译与调优，NVIDIA 还开发了一种基于瓦片的中间表示（intermediate representation，IR），名为 CUDA Tile IR。
 
 Other high-performance libraries encapsulate these tiling patterns as well. For instance, NVIDIA’s CUTLASS C++ and Python libraries expose templated tile iterators and profilers. And PyTorch-based compilers like TorchInductor (using the OpenAI Triton library) generate tiled kernels automatically when shapes and alignment permit. These libraries lower the barrier to using these tiling optimizations— and reduce the amount of boilerplate code.
 
@@ -1603,15 +1603,15 @@ Here, there are no two threads accessing the same memory bank concurrently. This
 
 Here, multiple threads are accessing the same memory bank, which will cause conflicts and impact performance. A classic example of a bank conflict is a naive matrix transpose that uses a 32 × 32 shared memory tile. If 32 threads each read tile[i] [threadIdx.x] such that the same column index (threadIdx.x) is read across different rows (i), all 32 threads in the warp will each access memory addresses that lie in the same shared-memory bank, causing a 32-way bank conflict.
 
-图中多个线程访问同一个内存 bank，会造成冲突并影响性能。bank 冲突的经典例子是使用 32 × 32 共享内存瓦片的朴素矩阵转置。如果 32 个线程各自读取 tile[i][threadIdx.x]，即在不同的行（i）上读取同一个列索引（threadIdx.x），那么该 warp 中 32 个线程访问的内存地址全都落在同一个共享内存 bank 中，造成 32 路 bank 冲突。
+图中多个线程访问同一个内存 bank，会造成冲突并影响性能。bank 冲突的经典例子是使用 32 × 32 共享内存瓦片的朴素矩阵转置。如果 warp 中的 32 个线程各自读取 tile[threadIdx.x][j]，即行索引随线程变化、列索引 j 固定，沿同一列向下读取，那么该 warp 中 32 个线程访问的内存地址全都落在同一个共享内存 bank 中，造成 32 路 bank 冲突。
 
 Specifically, during a matrix transpose, you are reading down the same column of a row-major tile by holding the column index constant (threadIdx.x) and varying the row index (i) across threads. And because each row is 128 bytes apart in memory (32 columns × 4 bytes per column = 128 bytes), the accessed memory addresses will differ by exact multiples of 128 bytes.
 
-具体来说，矩阵转置时，你固定列索引（threadIdx.x），在线程间改变行索引（i），沿行主序瓦片的同一列向下读取。由于每一行在内存中相隔 128 字节（32 列 × 每列 4 字节 = 128 字节），被访问的内存地址恰好相差 128 字节的整数倍。
+具体来说，矩阵转置时，你在线程之间固定列索引、改变行索引（行索引取 threadIdx.x），沿行主序瓦片的同一列向下读取。由于每一行在内存中相隔 128 字节（32 列 × 每列 4 字节 = 128 字节），被访问的内存地址恰好相差 128 字节的整数倍。
 
 Remember that the address-to-bank mapping repeats every 128 bytes because there are 32 banks with a 4-byte bank width (per access). Therefore, accessing memory addresses offset by 128 bytes will always land back in bank 0—hence, the full 32-way bank conflict.
 
-请记住，共享内存有 32 个 bank、bank 宽度为 4 字节（每次访问），所以地址到 bank 的映射每 128 字节重复一次。因此，相差 128 字节的内存地址总会落回 bank 0，从而产生完整的 32 路 bank 冲突。
+请记住，共享内存有 32 个 bank、bank 宽度为 4 字节（每次访问），所以地址到 bank 的映射每 128 字节重复一次。因此，相差 128 字节整数倍的内存地址总会落回同一个 bank，从而产生完整的 32 路 bank 冲突。
 
 > There is one exception worth noting: If all 32 threads in a warp access the exact same address in the same memory bank, the hardware will broadcast the value to all threads in a single cycle. This avoids the bank conflict. Any other scenario in which two or more different memory addresses are accessing the same bank will cause a bank conflict and serialize the memory accesses.
 
@@ -1643,7 +1643,7 @@ Here, threadIdx.x _ 32 in floats becomes (threadIdx.x _ 32 _ 4) bytes. Because 3
 
 When this happens, the hardware must serialize what should have been 32 parallel reads into a sequence of single-bank accesses. In Nsight Compute (Shared Memory section), you will see an increased bank conflict count and lower shared-memory efficiency. At the same time, the shared‐memory throughput is a fraction of its expected bandwidth. In Nsight Systems, you’ll see warps are waiting on long bank-conflict stalls rather than doing useful work.
 
-这时，硬件必须把本应并行的 32 次读取串行化为一系列单 bank 访问。在 Nsight Compute（Shared Memory 部分）中，你会看到 bank 冲突计数增加、共享内存效率下降，共享内存吞吐量只有预期带宽的一小部分。在 Nsight Systems 中，你会看到 warp 长时间因 bank 冲突而停顿等待，而不是在做有用的工作。
+这时，硬件必须把本应并行的 32 次读取串行化为一系列单 bank 访问。在 Nsight Compute（Shared Memory 部分）中，你会看到 bank 冲突计数增加、共享内存效率下降，共享内存吞吐量只有预期带宽的一小部分。在 Nsight Compute 的 warp 状态统计中，还会看到 warp 长时间因共享内存访问而停顿，而不是在做有用的工作。
 
 Bank conflicts force what should be parallel on-chip shared-memory accesses to replay one by one, wiping out any speedup you expected from buffering and often yielding disappointing, lower-than-anticipated performance. If your kernel isn’t accelerating as it should, bank conflicts are a likely culprit.
 
@@ -1667,7 +1667,7 @@ By changing the stride to 33, no two threads in a warp will contend for the same
 
 The padding adds a negligible overhead, ~3% more memory for a 32-wide tile, but it completely eliminates the conflicts, which greatly improves performance. And remember that Blackwell has > 200 KB shared memory per SM. A 3% memory overhead is only 1 KB for a 32 × 32 tile. This is worth the performance increase.
 
-填充增加的开销可以忽略不计，对于 32 宽的瓦片约多用 3% 的内存，却能彻底消除冲突，从而大幅提升性能。另外请记住，Blackwell 每个 SM 有 > 200 KB 的共享内存，对于 32 × 32 的瓦片，3% 的内存开销只有 1 KB，为此换取性能提升是值得的。
+填充增加的开销可以忽略不计，对于 32 宽的瓦片约多用 3% 的内存，却能彻底消除冲突，从而大幅提升性能。另外请记住，Blackwell 每个 SM 有 > 200 KB 的共享内存，对于 32 × 32 的瓦片，3% 的内存开销只有 128 字节（32 个 float），为此换取性能提升是值得的。
 
 Let’s show an example of removing shared-memory bank conflicts for a simple transpose kernel. In this example, each thread accesses shared memory addresses that fall into the same shared-memory bank as other threads. This causes the memory access to serialize, prevents parallelism, and shows slow performance. Here is the native implementation of the transpose kernel that incurs bank conflicts.
 
@@ -1767,19 +1767,19 @@ int main() {
 
 In this kernel, the tile write into shared memory is row-major (tile[ty][tx]) and therefore coalesced such that each warp writes a full row of 32 floats to shared memory in a contiguous manner. (Note: Writing the tile to shared memory with column-major tile[tx][ty] would make the warp stride by 128 bytes and trigger a 32-way bank conflict.) In contrast, the tile read is transposed since each thread reads a value where threadIdx.y is the row index and threadIdx.x is the column index.
 
-在这个核函数中，瓦片以行主序写入共享内存（tile[ty][tx]），因此是合并的：每个 warp 把一整行 32 个 float 连续写入共享内存。（注：如果以列主序 tile[tx][ty] 把瓦片写入共享内存，warp 会以 128 字节为步长访问，触发 32 路 bank 冲突。）相比之下，瓦片的读取是转置的，因为每个线程读取的值以 threadIdx.y 为行索引、threadIdx.x 为列索引。
+在这个核函数中，瓦片以行主序写入共享内存（tile[ty][tx]），因此是合并的：每个 warp 把一整行 32 个 float 连续写入共享内存。（注：如果以列主序 tile[tx][ty] 把瓦片写入共享内存，warp 会以 128 字节为步长访问，触发 32 路 bank 冲突。）相比之下，瓦片的读取是转置的：每个线程读取 tile[threadIdx.x][threadIdx.y]，以 threadIdx.x 为行索引、threadIdx.y 为列索引。
 
 As such, for a given warp, fixed threadIdx.y across threads 0–31, all threads access tile[constant_row][varying_col], meaning the same row index is used across different columns. This means all 32 addresses are in the same row of the tile array, which occupies a single memory bank segment and causes a 32-way bank conflict. As a result, those reads are serialized by a factor of 32.
 
-因此，对于给定的 warp，线程 0–31 的 threadIdx.y 固定，所有线程访问的都是 tile[constant_row][varying_col]，即在不同的列上使用同一个行索引。这意味着这 32 个地址都位于 tile 数组的同一行，占据单个内存 bank 段，从而造成 32 路 bank 冲突（bank conflict）。结果，这些读取被串行化，速度降为原来的 1/32。
+因此，对于给定的 warp，线程 0–31 的 threadIdx.y 固定、threadIdx.x 递增，所有线程访问的是 tile[varying_row][constant_col]，即在同一列上沿不同的行向下读取。相邻两行相隔 32 个 float（128 字节），这 32 个地址全都落在同一个 bank 中，从而造成 32 路 bank 冲突（bank conflict）。结果，这些读取被串行化，速度降为原来的 1/32。
 
 > Remember that Blackwell’s shared memory has 32 banks. This number exactly matches the number of threads in a warp, 32. So if all threads index into the same bank, as happens when you fix the row and vary the column, you will always get a full 32-way conflict. This one-to-one correspondence means any misaligned access pattern at warp granularity will force every thread to serialize through the same bank—regardless of the GPU’s architectural advancements.
 
-> 请记住，Blackwell 的共享内存有 32 个 bank，恰好等于一个 warp 中的线程数 32。因此，如果所有线程都索引到同一个 bank（固定行、变化列时就会如此），总会产生完整的 32 路冲突。这种一一对应关系意味着，在 warp 粒度上，任何未对齐的访问模式都会迫使每个线程依次经由同一个 bank 串行访问，无论 GPU 架构如何演进都是如此。
+> 请记住，Blackwell 的共享内存有 32 个 bank，恰好等于一个 warp 中的线程数 32。因此，如果所有线程都索引到同一个 bank（固定列、沿行向下读取时就会如此），总会产生完整的 32 路冲突。这种一一对应关系意味着，在 warp 粒度上，任何未对齐的访问模式都会迫使每个线程依次经由同一个 bank 串行访问，无论 GPU 架构如何演进都是如此。
 
 In this case, 32 threads attempt to read from 32 different addresses, all in bank 0. This results in heavy serialization of memory accesses and poor performance. Let’s apply padding to remove the conflicts.
 
-这种情况下，32 个线程试图从 32 个不同的地址读取，而这些地址都在 bank 0 中，导致内存访问严重串行化，性能低下。下面应用填充（padding）来消除这些冲突。
+这种情况下，32 个线程试图从 32 个不同的地址读取，而这些地址都在同一个 bank 中，导致内存访问严重串行化，性能低下。下面应用填充（padding）来消除这些冲突。
 
 _After example (C++): padded transpose (avoiding bank conflicts)._ Here, we add a small padding, an extra unused column, so that each row of shared memory starts at a different bank modulo. This way, the bank-index collisions are eliminated by the offset:
 
@@ -1839,7 +1839,7 @@ Padding each shared-memory row with an extra element makes each row 33 floats lo
 
 In the padded kernel, when a warp reads tile[threadIdx.y][threadIdx.x], the addresses for threads 0–31 span multiple banks rather than all hitting bank 0. Now that each thread in the warp accesses distinct banks on reads, bank conflicts are eliminated entirely, as shown in Table 7-5.
 
-在带填充的核函数中，warp 读取 tile[threadIdx.y][threadIdx.x] 时，线程 0–31 的地址分布在多个 bank 上，而不再全部命中 bank 0。由于 warp 中的每个线程读取时都访问不同的 bank，bank 冲突被彻底消除，如表 7-5 所示。
+在带填充的核函数中，warp 读取 tile[threadIdx.x][threadIdx.y] 时，线程 0–31 的地址分布在 32 个不同的 bank 上，而不再全部命中同一个 bank。由于 warp 中的每个线程读取时都访问不同的 bank，bank 冲突被彻底消除，如表 7-5 所示。
 
 _Table 7-5. Effect of eliminating shared-memory bank conflicts_
 
@@ -1909,7 +1909,7 @@ The most common are the **shfl_sync intrinsics (shuffle). **shfl_sync lets you b
 
 > Modern GPUs will automatically broadcast a single shared-memory value if all threads access the exact same memory address. This will avoid a bank conflict in this special, single-address case. Warp shuffles, on the other hand, use broadcasting to avoid bank issues for the more general, arbitrary, multivalue pattern of data access.
 
-> 如果所有线程访问的是完全相同的内存地址，现代 GPU 会自动广播这个共享内存值，在这种单地址的特殊情况下避免 bank 冲突。warp shuffle 则利用广播，在更一般的任意多值数据访问模式下避免 bank 问题。
+> 如果所有线程访问的是完全相同的内存地址，现代 GPU 会自动广播这个共享内存值，在这种单地址的特殊情况下避免 bank 冲突。warp shuffle 则完全不经过共享内存，在更一般的任意多值数据交换模式下也不会遇到 bank 问题。
 
 Imagine you need to sum the 32 per-thread partial results within a single warp. The naive shared-memory approach would have each thread write its value into a shared array, call a synchronization barrier, and then read and accumulate all 32 entries. This risks bank conflicts and adds additional synchronization overhead.
 
@@ -1917,7 +1917,7 @@ Imagine you need to sum the 32 per-thread partial results within a single warp. 
 
 With **shfl_sync, you can do a tree-style reduction entirely in registers. For example, let’s use a convenience variant called **shfl_down_sync to perform a butterfly-style reduction such that each thread reads the value held by another thread that is offset a number of lanes away, as shown here:
 
-借助 __shfl_sync，可以完全在寄存器中完成树形归约。例如，下面使用便捷变体 __shfl_down_sync 执行蝶形归约，每个线程读取相隔若干通道（lane）的另一个线程所持有的值：
+借助 __shfl_sync，可以完全在寄存器中完成树形归约。例如，下面使用便捷变体 __shfl_down_sync 执行树形归约，每个线程读取相隔若干通道（lane）的另一个线程所持有的值（若改用 __shfl_xor_sync，则是蝶形归约，所有通道最终都能得到结果）：
 
 ```
 unsigned mask = __activemask();
@@ -1955,7 +1955,7 @@ In short, \_\_shfl_sync and its variants perform operations entirely within the 
 
 Many high-performance warp-level reductions bypass shared memory entirely by using shuffle intrinsics, which exchange values directly through registers in just a few instructions and incur no bank conflicts. CUDA’s Cooperative Groups API builds on these primitives. This API provides calls like thread_group.shuffle() to simplify intrawarp communication. Helper intrinsics like \_\_reduce_sync() ultimately compile down to these shuffle patterns for intra-warp data exchange on modern NVIDIA GPUs.
 
-许多高性能的 warp 级归约完全绕开共享内存，改用 shuffle 内建函数：只需几条指令就能通过寄存器直接交换值，且不会产生 bank 冲突。CUDA 的 Cooperative Groups API 就构建在这些原语之上，提供了 thread_group.shuffle() 等调用来简化 warp 内通信。__reduce_sync() 等辅助内建函数在现代 NVIDIA GPU 上最终也会编译为这些 shuffle 模式，用于 warp 内的数据交换。
+许多高性能的 warp 级归约完全绕开共享内存，改用 shuffle 内建函数：只需几条指令就能通过寄存器直接交换值，且不会产生 bank 冲突。CUDA 的 Cooperative Groups API 就构建在这些原语之上，提供了 thread_block_tile 的 shfl()、shfl_down() 以及 cg::reduce() 等调用来简化 warp 内通信。__reduce_add_sync() 等 warp 归约内建函数在 Ampere 及更新的 GPU 上则直接映射到硬件的 warp 归约指令（仅支持整数类型）。
 
 > Shuffles work within a single warp only. For interwarp exchange on modern GPU architectures, also consider thread-block-wide reductions using cooperative groups or thread-block-cluster-level communication when supported. We will discuss these concepts in Chapter 10.
 
@@ -1979,7 +1979,7 @@ When all threads read the same values or a thread rereads data that does not cha
 
 Note that the read-only cache we refer to here is different from the 64 KB constant memory cache discussed previously in the GPU memory hierarchy section. It’s a large cache for immutable data. The constant memory cache, on the other hand, is too small for big arrays. Modern architectures rely on the larger L1/read-only cache for these types of embedding-vector lookups—rather than trying to squeeze this data into the small 64 KB constant memory cache.
 
-注意，这里所说的只读缓存不同于前面 GPU 内存层级一节讨论的 64 KB 常量内存缓存。只读缓存是面向不可变数据的大容量缓存，而常量内存缓存对大数组来说太小。现代架构依靠更大的 L1/只读缓存来处理这类嵌入向量查找，而不是把这些数据硬塞进只有 64 KB 的常量内存缓存。
+注意，这里所说的只读缓存不同于前面 GPU 内存层级一节讨论的常量内存（64 KB 的 __constant__ 空间及其前端的常量缓存）。只读缓存是面向不可变数据的大容量缓存，而常量内存缓存对大数组来说太小。现代架构依靠更大的 L1/只读缓存来处理这类嵌入向量查找，而不是把这些数据硬塞进只有 64 KB 的常量内存。
 
 On modern GPUs, global memory loads are automatically cached in L2 and often L1. You can use const **restrict** qualified pointers to define your function arguments as non-coherent and read-mostly (versus read-only). For read-only data, the compiler may route loads through this read-only path when it can prove immutability, nonaliasing, and safety. This lets the compiler/hardware route unchanging data through the read-only L1 cache, which has lower latency—especially for broadcast accesses—and doesn’t evict other cached data.
 
@@ -2283,7 +2283,7 @@ Because more traffic is served by on-chip caches rather than traveling to DRAM, 
 
 > While texture reference and surface reference APIs are deprecated, texture object and surface object APIs remain supported and are appropriate for access patterns with two- or three-dimensional locality. However, for most AI workloads involving 1D data, using the read-only data cache with constant memory is much simpler and preferred.
 
-> 尽管纹理引用与表面引用 API 已被弃用，纹理对象与表面对象 API 仍受支持，适用于具有二维或三维局部性的访问模式。不过，对于大多数涉及一维数据的 AI 工作负载，使用只读数据缓存配合常量内存要简单得多，也是更推荐的做法。
+> 尽管纹理引用与表面引用 API 已被弃用，纹理对象与表面对象 API 仍受支持，适用于具有二维或三维局部性的访问模式。不过，对于大多数涉及一维数据的 AI 工作负载，使用只读数据缓存（小型表则可用常量内存）要简单得多，也是更推荐的做法。
 
 In summary, mark read-only data as const **restrict** to tap into the low-latency read-only cache, cutting DRAM traffic and lifting SM activity. Consider texture or surface memory whenever your access pattern has 2D/3D locality that a regular cache might not handle optimally. Together, these techniques collapse memory stalls, boost cache utilization, and unlock substantial performance gains for memory-bound kernels.
 
@@ -2311,7 +2311,7 @@ CUDA 的 Pipeline API 与 Tensor Memory Accelerator（TMA）硬件引擎把这�
 
 To start the TMA transfer, you can call cuda::memcpy_async(). On modern GPU architectures, cuda::memcpy_async() together with cuda::pipeline exposes the hardware engines for asynchronous global to shared transfers. This includes the TMA when available. This will use TMA’s on-chip DMA engine to perform the asynchronous bulk data transfer. This is implemented in CUDA as follows:
 
-要启动 TMA 传输，可以调用 cuda::memcpy_async()。在现代 GPU 架构上，cuda::memcpy_async() 与 cuda::pipeline 配合，提供了用于全局内存到共享内存异步传输的硬件引擎，在可用时包括 TMA。这会使用 TMA 的片上 DMA 引擎执行异步批量数据传输。CUDA 中的实现如下：
+要启动异步拷贝，可以调用 cuda::memcpy_async()。需要说明的是，它与 cuda::pipeline 配合时通常编译为 Ampere 引入的 cp.async（LDGSTS）指令；在 Hopper/Blackwell 上，与 cuda::barrier 配合且满足 16 字节对齐等条件时，才可能使用 TMA 的一维批量拷贝（cp.async.bulk）。多维的 TMA 瓦片拷贝则需要先构建张量映射（CUtensorMap），再使用 cp.async.bulk.tensor 系列接口。CUDA 中的实现如下：
 
 ```
 cuda::memcpy_async(sharedBuf,
@@ -2545,7 +2545,7 @@ auto pipe =
 
 To prime the pipeline, we submit an asynchronous copy using the TMA, which coalesces even strided or multidimensional transfers and streams bytes from global memory into tiles[0] in the background, as seen here:
 
-为预热流水线，我们用 TMA 提交一次异步拷贝。TMA 即使面对跨步或多维传输也能合并访问，并在后台把字节从全局内存流式送入 tiles[0]，如下所示：
+为预热流水线，我们用 cuda::memcpy_async 提交一次异步拷贝，在后台把字节从全局内存流式送入 tiles[0]。在这种 pipeline 用法下，拷贝通常由 cp.async 完成；改用张量映射后，可以交给 TMA 处理跨步或多维传输。如下所示：
 
 ```
 pipe.producer_acquire();
@@ -2599,7 +2599,7 @@ This pattern is especially effective in memory-bound loops and tensor computatio
 
 > TMA is the preferred path for tiled bulk copies when moving 2D and N-dimensional tiles between global memory and SMEM/TMEM. Prefer cuda::memcpy_async with cuda::pipeline at block scope; on Hopper/Blackwell the implementation will leverage TMA (cp.async.bulk.\* family) when alignment and direction permit (e.g., global memory ↔ shared memory).
 
-> 在全局内存与 SMEM/TMEM 之间搬运 2D 和 N 维瓦片时，TMA 是分块批量拷贝的首选路径。优先在块作用域使用 cuda::memcpy_async 配合 cuda::pipeline；在 Hopper/Blackwell 上，只要对齐和方向允许（例如全局内存 ↔ 共享内存），其实现就会利用 TMA（cp.async.bulk.\* 系列）。
+> 在全局内存与 SMEM/TMEM 之间搬运 2D 和 N 维瓦片时，TMA 是分块批量拷贝的首选路径。在块作用域使用 cuda::memcpy_async 时，Hopper/Blackwell 上的实现只有在与 cuda::barrier 配合且对齐和方向允许（例如全局内存 ↔ 共享内存）时，才会利用 TMA 的一维批量拷贝（cp.async.bulk）；2D 及以上的瓦片需要通过张量映射使用 cp.async.bulk.tensor，CUTLASS/CuTe 等库已经封装了这一用法。
 
 We trade many scattered global reads for one coalesced global copy plus many fast shared-memory loads. This is favorable given the gap between DRAM and on-chip SRAM. Table 7-7 summarizes Nsight Compute metrics before and after a TMA-based double-buffering implementation.
 
@@ -2635,7 +2635,7 @@ Average sectors per request falls from 6.4 to about 4.0, which indicates that re
 
 NVIDIA’s CUDA pipeline API plus TMA is a textbook example of hardware-software codesign. The Pipeline API specifically exposes TMA’s capabilities—and the TMA hardware supports exactly the asynchronous, coalesced, multidimensional copies that cuda::memcpy_async needs.
 
-NVIDIA 的 CUDA pipeline API 加上 TMA，是软硬件协同设计（codesign）的典型范例。Pipeline API 专门对外提供了 TMA 的能力，而 TMA 硬件恰好支持 cuda::memcpy_async 所需的异步、合并、多维拷贝。
+NVIDIA 的 CUDA 异步拷贝 API 加上 TMA，是软硬件协同设计（codesign）的典型范例。libcu++ 的 cuda::memcpy_async、cuda::barrier 与 cuda::pipeline 把 cp.async 和 TMA 等硬件能力封装起来，而 TMA 硬件恰好支持异步、合并、多维的拷贝。
 
 The API and the TMA DMA engine were developed hand in hand so you can express high-level pipeline operations that map closely to the hardware transfer capabilities.
 
@@ -2647,7 +2647,7 @@ This allows the efficient overlap of memory movement with compute to boost perfo
 
 > For almost all cases, you should write your CUDA kernels with the highest-level and most-recent APIs available for global-to-shared tiling. This includes the CUDA Pipeline API (cuda::memcpy_async). These APIs and libraries are constantly improving and will transparently leverage the latest hardware features like TMA for bulk, strided, and 2D/3D transfers. In addition, they enable advanced performance optimization features like multicast with thread block clusters. When using these APIs, you get all of this “for free"-without requiring code changes.
 
-> 几乎在所有情况下，对于全局内存到共享内存的分块，都应使用可用的最高层、最新的 API 编写 CUDA 核函数，包括 CUDA Pipeline API（cuda::memcpy_async）。这些 API 和库在不断改进，会透明地利用 TMA 等最新硬件特性完成批量、跨步以及 2D/3D 传输。此外，它们还支持配合线程块簇的多播（multicast）等高级性能优化特性。使用这些 API，你无需改动代码就能“免费”获得这一切。
+> 几乎在所有情况下，对于全局内存到共享内存的分块，都应使用可用的最高层、最新的 API 和库编写 CUDA 核函数，例如 CUDA 的异步拷贝 API（cuda::memcpy_async）以及 CUTLASS/CuTe。这些 API 和库在不断改进，会利用 TMA 等最新硬件特性完成批量、跨步以及 2D/3D 传输。此外，它们还支持配合线程块簇的多播（multicast）等高级性能优化特性。使用这些 API 和库，往往只需很少的代码改动就能获得这些收益。
 
 In summary, when memory access limits your kernel’s performance, offload and overlap data movement by combining careful tiling, double buffering, and TMA-driven asynchronous prefetching. By staging tiles in shared memory and using cuda::memcpy_async alongside pipe.producer_commit and pipe.consumer_wait, you hand off coalesced, multidimensional DMA transfers to the TMA, offloading the global to shared memory transfer.
 
@@ -2655,7 +2655,7 @@ In summary, when memory access limits your kernel’s performance, offload and o
 
 Using TMA to offload memory transfers helps to relieve pressure on the SM’s load/store units to help keep the computation pipeline full. As such, the SM focuses on compute, while shared memory traffic uses the on-chip TMA path. On Blackwell’s massive-bandwidth HBM3e fabric, these techniques are essential to hide DRAM latency, sustain peak throughput, and turn memory-bound kernels into near-compute-bound workhorses.
 
-用 TMA 卸载内存传输，可以缓解 SM 加载/存储单元的压力，有助于保持计算流水线满载。这样，SM 专注于计算，共享内存流量则走片上 TMA 路径。在 Blackwell 带宽巨大的 HBM3e 结构上，要隐藏 DRAM 延迟、维持峰值吞吐量，并把访存受限的核函数变成接近计算受限的主力核函数，这些技术必不可少。
+用 TMA 卸载内存传输，可以缓解 SM 加载/存储单元的压力，有助于保持计算流水线满载。这样，SM 专注于计算，共享内存流量则走片上 TMA 路径。在 Blackwell 带宽巨大的 HBM3e 结构上，要隐藏 DRAM 延迟、维持峰值吞吐量，并把访存受限的核函数变成接近计算受限的核函数，这些技术必不可少。
 
 ## Key Takeaways
 
@@ -2679,7 +2679,7 @@ _向量化加载/存储_
 
 Use built-in vector types such as float4 for 16-byte vectors. On Blackwell with CUDA 13+, prefer 32-byte per-thread vectors when 32-byte alignment is provable. This includes double4 or a custom struct alignas(32) { float v[8]; }. This reduces instructions per byte and keeps sectors/request at the ideal 4.0 when properly aligned. This way, each thread moves as many elements as possible in one instruction. The number of 128-byte transactions per warp scales with the total bytes requested. Be mindful of alignment: ensure your arrays are allocated with at least 16-byte alignment for float4, which cudaMalloc does by default using 256-byte alignment, typically. Misaligned vector accesses will forfeit these benefits.
 
-使用 float4 等内置向量类型处理 16 字节向量。在 Blackwell 上配合 CUDA 13+ 时，如果能证明 32 字节对齐成立，优先使用每线程 32 字节的向量，包括 double4 或自定义结构体 alignas(32) { float v[8]; }。这样能减少每字节的指令数，并在正确对齐时把每次请求的扇区数保持在理想的 4.0，使每个线程在一条指令中搬运尽可能多的元素。每个 warp 的 128 字节事务数与请求的总字节数成正比。注意对齐：为配合 float4，数组至少要按 16 字节对齐分配；cudaMalloc 默认通常按 256 字节对齐，可以满足这一要求。未对齐的向量访问会让这些收益全部落空。
+使用 float4 等内置向量类型处理 16 字节向量。在 Blackwell 上配合 CUDA 13+ 时，如果能证明 32 字节对齐成立，优先使用每线程 32 字节的向量，包括 CUDA 13 引入的 double4_32a 等 32 字节对齐类型，或自定义结构体 alignas(32) { float v[8]; }。这样能减少每字节的指令数，并在正确对齐时让每条缓存行的 4 个扇区都被充分利用，使每个线程在一条指令中搬运尽可能多的元素。每个 warp 的 128 字节事务数与请求的总字节数成正比。注意对齐：为配合 float4，数组至少要按 16 字节对齐分配；cudaMalloc 默认通常按 256 字节对齐，可以满足这一要求。未对齐的向量访问会让这些收益全部落空。
 
 _Bank-conflict avoidance_
 
@@ -2707,7 +2707,7 @@ Mark small, static lookup tables or coefficients as const **restrict** so the co
 
 _Overlap host–GPU copies with streams_
 
-_用流重叠主机—GPU 拷贝_
+*用流重叠主机与 GPU 之间的拷贝*
 
 Allocate your host buffers as page-locked (“pinned”) memory, and use cudaMemcpyAsync on multiple streams to overlap H2D/D2H transfers with kernel execution. Pinned memory enables asynchronous DMA transfers, and multiple streams allow copies to overlap with kernel execution to hide PCIe or NVLink transfer latency. Prefer cudaMemcpyAsync with explicit streams and events to overlap H2D/D2H and kernels. Remember that pageable (non-pinned) memory will disable DMA overlap. You should verify whether pageable or pinned memory is used, as observed transfer rates will vary widely depending on this configuration.
 
@@ -2719,7 +2719,7 @@ _用 TMA + Pipeline API 做异步预取_
 
 Use the C++ libcu++ barrier and pipeline APIs (cuda::barrier and cuda::pipeline) with cuda::memcpy_async to drive TMA (cp.async.bulk.tensor) for global memory → shared memory bulk copies when alignment and scope requirements are met. This offloads coalesced, strided (even multidimensional) copies into shared memory and overlaps them with computation with double buffering. This will reduce pressure on the SM’s LD/ST units and let the SM focus on compute.
 
-当满足对齐与作用域要求时，使用 C++ libcu++ 的 barrier 与 pipeline API（cuda::barrier 与 cuda::pipeline）配合 cuda::memcpy_async 来驱动 TMA（cp.async.bulk.tensor），完成全局内存 → 共享内存的批量拷贝。这会把合并的、跨步的（乃至多维的）拷贝卸载到共享内存中，并借助双缓冲（double buffering）与计算重叠。这样可以减轻 SM 的 LD/ST 单元压力，让 SM 专注于计算。
+当满足对齐与作用域要求时，使用 C++ libcu++ 的 barrier 与 pipeline API（cuda::barrier 与 cuda::pipeline）配合 cuda::memcpy_async，完成全局内存 → 共享内存的异步批量拷贝。在 Hopper/Blackwell 上，与 cuda::barrier 配合时可以使用 TMA 的一维批量拷贝（cp.async.bulk），多维瓦片则通过张量映射使用 TMA（cp.async.bulk.tensor）。这会把合并的、跨步的（乃至多维的）拷贝卸载出去，并借助双缓冲（double buffering）与计算重叠，减轻 SM 的 LD/ST 单元压力，让 SM 专注于计算。
 
 It’s important to note that the libcu++ pipeline APIs and TMA continue to evolve. Prefer the staged forms (e.g., producer_acquire(), producer_commit(), consumer_wait(), consumer_release()) for two-stage ping-pong buffers. Use a block-scoped pipeline (e.g., cuda::thread_scope_block) or block-scoped barrier (e.g., cuda::barrier[cuda::thread_scope_block](cuda::thread_scope_block)) unless you specifically need cluster-scoped or grid-scoped copies.
 
