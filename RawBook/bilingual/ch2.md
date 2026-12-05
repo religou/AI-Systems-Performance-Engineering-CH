@@ -8,7 +8,7 @@ Imagine condensing a supercomputer’s worth of AI hardware into a single rack. 
 
 Then we’ll expand outward to the networking fabric that links 72 of these GPUs as if they were one machine. Along the way, we’ll highlight the leaps in compute performance, memory capacity, and efficiency that give this system its superpowers. By the end, you’ll appreciate how this cutting-edge hardware enables training and serving multi-trillion-parameter models that previously seemed impossible.
 
-接着我们把视野向外扩展，看看网络结构（fabric）如何把 72 块 GPU 连接起来，让它们宛如一台机器。一路上，我们会重点介绍这套系统在算力、内存容量和能效上的飞跃。读到本章结尾，你会了解这套硬件如何让训练和部署数万亿参数模型成为可能。
+接着我们把视野向外扩展，看看网络结构（fabric）如何把 72 块 GPU 连接起来，让它们宛如一台机器。一路上，我们会重点介绍这套系统在算力、内存容量和能效上的飞跃，正是这些飞跃赋予了它超凡的能力。读到本章结尾，你会了解这套前沿硬件如何让此前看似不可能的数万亿参数模型训练与部署成为现实。
 
 ## The CPU and GPU Superchip
 
@@ -16,11 +16,11 @@ Then we’ll expand outward to the networking fabric that links 72 of these GPUs
 
 NVIDIA’s approach to scaling AI starts at the level of a single, combined CPU + GPU superchip module. Beginning with the Hopper generation, NVIDIA started packaging an ARM-based CPU together with one or more GPUs in the same unit, tightly linking them with a high-speed interface. The result is a single module that behaves like a unified computing engine.
 
-NVIDIA 扩展 AI 算力的思路，从 CPU 与 GPU 合二为一的单个超级芯片模块开始。从 Hopper 一代开始，NVIDIA 就把一颗基于 ARM 的 CPU 与一块或多块 GPU 封装在同一单元内，并用高速接口将它们紧密连接。这样得到的单个模块就像一台统一的计算引擎。
+NVIDIA 扩展 AI 算力的思路，从 CPU 与 GPU 合二为一的单个超级芯片模块开始。从 Hopper 一代开始，NVIDIA 就把一颗基于 ARM 的 CPU 与一块或多块 GPU 集成在同一模块上，并用高速接口将它们紧密连接。这样得到的单个模块就像一台统一的计算引擎。
 
 The first implementation of the superchip was Grace Hopper (GH200), which pairs one Grace CPU with one Hopper GPU. Next came the Grace Blackwell (GB200) Superchip, which pairs one Grace CPU with two Blackwell GPUs in the same package. The Grace CPU sits in the center of the module, surrounded by two Blackwell GPU dies, as shown in Figure 2-1.
 
-第一款超级芯片是 Grace Hopper（GH200），它把一颗 Grace CPU 与一块 Hopper GPU 配成一对。接下来是 Grace Blackwell（GB200）Superchip，它在同一封装内把一颗 Grace CPU 与两块 Blackwell GPU 配成一组。如图 2-1 所示，Grace CPU 位于模块中央，两侧环绕着两颗 Blackwell GPU 裸片（die）。
+第一款超级芯片是 Grace Hopper（GH200），它把一颗 Grace CPU 与一块 Hopper GPU 配成一对。接下来是 Grace Blackwell（GB200）Superchip，它在同一模块上把一颗 Grace CPU 与两块 Blackwell GPU 组合在一起。如图 2-1 所示，Grace CPU 位于模块中央，两侧是两块 Blackwell GPU。
 
 ![Figure 2-1. NVIDIA Grace Blackwell Superchip module containing one Grace CPU (center) and two Blackwell B200 GPUs (top left and right) on a single module with a shared unified memory space and connected by a custom high-speed link called NVLink-C2C (chip-to-chip)](../images/figure-2-1.png)
 
@@ -36,7 +36,7 @@ In a traditional system, the CPU and GPU have separate memory pools and communic
 
 NVLink-C2C provides up to ~900 GB/s between the Grace CPU and the Blackwell GPUs in GB200 Superchips. By comparison, PCIe Gen5 x16 (Blackwell B200) is about 64 GB/s per direction, and PCIe Gen6 x16 (Blackwell Ultra B300) is about 128 GB/s per direction. NVLink-C2C’s interconnect speed is an order of magnitude faster than typical PCIe. And, importantly, it is cache-coherent.
 
-在 GB200 Superchip 中，NVLink-C2C 在 Grace CPU 与 Blackwell GPU 之间提供高达 ~900 GB/s 的带宽。相比之下，PCIe Gen5 x16（Blackwell B200）单方向约为 64 GB/s，PCIe Gen6 x16（Blackwell Ultra B300）单方向约为 128 GB/s。NVLink-C2C 的互连速度比典型的 PCIe 快一个数量级。更重要的是，它是缓存一致（cache-coherent）的。
+在 GB200 Superchip 中，NVLink-C2C 在 Grace CPU 与 Blackwell GPU 之间提供高达 ~900 GB/s 的双向带宽（单向约 450 GB/s）。相比之下，PCIe Gen5 x16（Blackwell B200）单方向约为 64 GB/s，PCIe Gen6 x16（Blackwell Ultra B300）单方向约为 128 GB/s。按同一方向比较，NVLink-C2C 的带宽约为 PCIe Gen5 x16 的 7 倍、PCIe Gen6 x16 的 3.5 倍。更重要的是，它是缓存一致（cache-coherent）的。
 
 Cache coherency means the CPU and GPU share a coherent, unified memory architecture. As such, they always see the same values. In practice, the Grace CPU and Blackwell GPUs on a superchip can all access one another’s memory directly as if it were one huge memory pool. The GPU can read or write data stored in the CPU’s memory, and vice versa, without needing explicit copies. This unified memory architecture is often called Unified CPU-GPU Memory or Extended GPU Memory (EGM) by NVIDIA, and it effectively blurs the line between CPU memory and GPU memory.
 
@@ -64,7 +64,7 @@ GPU 内存仍然比 CPU 内存快得多，也离 GPU 核心更近。你可以把
 
 The GPU can fetch from CPU RAM at perhaps 900 GB/s (450 GB/s per direction), which, while slower than HBM, is much faster than fetching from NVMe SSD storage. This flexibility is critical, as it means a model that is, say, 500 GB in size (too large for a single GPU’s HBM) can still be placed entirely within one superchip module with access to a combined 192 (180 usable) GB in HBM and ~500 GB of CPU memory. This model can run without partitioning the model across multiple GPUs. The GPU would just transparently pull the extra data from CPU memory when needed.
 
-GPU 从 CPU RAM 取数据的速度或许可达 900 GB/s（每方向 450 GB/s），虽然比 HBM 慢，但远快于从 NVMe SSD 存储读取。这种灵活性至关重要。比如一个 500 GB 的模型，单块 GPU 的 HBM 放不下，却依然可以完整放进一个超级芯片模块，使用合计 192（可用 180）GB 的 HBM 和 ~500 GB 的 CPU 内存。这样的模型无需在多块 GPU 之间切分即可运行。GPU 只会在需要时透明地从 CPU 内存中拉取额外的数据。
+GPU 从 CPU 内存读取数据的带宽单向约为 450 GB/s（双向合计 900 GB/s），虽然比 HBM 慢，但远快于从 NVMe SSD 存储读取。这种灵活性至关重要。比如一个 500 GB 的模型，单块 GPU 的 HBM 放不下，却依然可以完整放进一个超级芯片模块，使用合计 192（可用 180）GB 的 HBM 和 ~500 GB 的 CPU 内存。这样的模型无需在多块 GPU 之间切分即可运行。GPU 只会在需要时透明地从 CPU 内存中拉取额外的数据。
 
 In essence, memory size ceases to be a hard limit for fitting ultralarge models, as long as the total model fits within the combined CPU + GPU memory of the superchip. Many researchers have faced the dreaded “out of memory” errors when models don’t fit on a GPU—this architecture is designed to push that boundary out significantly.
 
@@ -76,11 +76,11 @@ In essence, memory size ceases to be a hard limit for fitting ultralarge models,
 
 The Grace CPU itself is no sloth. It’s an ARM Neoverse V2 CPU custom-designed by NVIDIA for bandwidth and efficiency. Its job in the superchip is to handle general-purpose tasks, preprocess and feed data to the GPUs, and manage the mountain of memory attached to it. It runs at a modest clock speed but makes up for it with huge memory bandwidth—up to ~500 GB/s to its LPDDR5X memory—and lots of cache, including over 100 MB of L3 cache.
 
-Grace CPU 本身也绝非等闲之辈，它是 NVIDIA 针对带宽与能效定制设计的 ARM Neoverse V2 CPU。它在超级芯片中负责处理通用任务、预处理数据并把数据喂给 GPU，以及管理与它相连的海量内存。它的时钟频率并不高，但用巨大的内存带宽（访问 LPDDR5X 内存高达 ~500 GB/s）和大量缓存（包括超过 100 MB 的 L3 缓存）弥补了这一点。
+Grace CPU 本身也绝非等闲之辈，它由 NVIDIA 针对带宽与能效定制设计，集成了 72 个 Arm Neoverse V2 核心。它在超级芯片中负责处理通用任务、预处理数据并向 GPU 供给数据，以及管理与它相连的海量内存。它的时钟频率并不高，但用巨大的内存带宽（访问 LPDDR5X 内存高达 ~500 GB/s）和大量缓存（包括超过 100 MB 的 L3 缓存）弥补了这一点。
 
 The philosophy is that the CPU should never become a bottleneck when shoveling data to the GPUs. It can stream data from storage or perform on-the-fly data transformations like tokenization or data augmentation—feeding the GPUs through NVLink-C2C very efficiently. If part of your workload is better on the CPU, the Grace cores can tackle that and make the results immediately accessible by the GPUs.
 
-其设计理念是：CPU 在给 GPU 输送数据时绝不应成为瓶颈。它可以从存储中流式读取数据，或者即时执行分词、数据增强之类的数据变换，再通过 NVLink-C2C 极其高效地喂给 GPU。如果工作负载中的某一部分更适合放在 CPU 上，Grace 核心可以承担这部分工作，GPU 也能立即访问计算结果。
+其设计理念是：CPU 在给 GPU 输送数据时绝不应成为瓶颈。它可以从存储中流式读取数据，或者即时执行分词、数据增强之类的数据变换，再通过 NVLink-C2C 高效地送给 GPU。如果工作负载中的某一部分更适合放在 CPU 上，Grace 核心可以承担这部分工作，GPU 也能立即访问计算结果。
 
 This is a harmonious coupling in which the CPU extends the GPU’s capabilities in areas where GPUs are weaker, like random memory accesses or control-heavy code. And the GPUs accelerate the number-crunching where CPUs can’t keep up.
 
@@ -88,7 +88,7 @@ This is a harmonious coupling in which the CPU extends the GPU’s capabilities 
 
 The low-latency link between the CPU and GPUs means they can trade tasks without the usual overhead. For example, launching a GPU kernel from the CPU can happen much faster than on a traditional system, since the command doesn’t have to traverse a slow PCIe bus. The CPU and GPU are essentially on the same board. This is similar to calling a fast local function versus a slower remote function. Next, let’s talk about the Blackwell GPU, the brute-force engine of the superchip.
 
-CPU 与 GPU 之间的链路延迟很低，两者交换任务时没有常见的那些开销。举例来说，从 CPU 启动一个 GPU 内核（kernel）可以比在传统系统上快得多，因为命令不必穿越缓慢的 PCIe 总线。CPU 和 GPU 本质上位于同一块板上。这就好比调用一个快速的本地函数，而不是较慢的远程函数。接下来，我们来谈谈超级芯片中那台蛮力十足的引擎：Blackwell GPU。
+CPU 与 GPU 之间的链路延迟很低，两者交换任务时可以省去不少常见开销。举例来说，从 CPU 启动一个 GPU 核函数（kernel）可能比在传统系统上更快，因为命令不必穿越 PCIe 总线；不过核函数启动延迟的大头仍是驱动和运行时的软件开销。CPU 和 GPU 本质上位于同一块板上。这就好比调用一个快速的本地函数，而不是较慢的远程函数。接下来，我们来谈谈超级芯片中那台蛮力十足的引擎：Blackwell GPU。
 
 ### NVIDIA Blackwell “Dual-Die” GPU
 
@@ -136,7 +136,7 @@ B200 GPU 用八个这样的堆栈（每块裸片四个）提供 192（可用 180
 
 > Only 180 GB of the 192 GB HBM3e memory is usable per B200 due to error correcting code (ECC), system firmware usage, manufacturing limitations, and other issues that prevent the chip from exposing the full 192 GB. As such, we’ll reference 180 GB instead of the full 192 GB for the Blackwell B200 available memory.
 
-> 每块 B200 的 192 GB HBM3e 内存中只有 180 GB 可用，原因包括纠错码（ECC）、系统固件占用、制造限制，以及其他让芯片无法对外提供完整 192 GB 的因素。因此，谈到 Blackwell B200 的可用内存时，我们会使用 180 GB，而不是完整的 192 GB。
+> 每块 B200 的 192 GB HBM3e 内存中只有约 180 GB 可用。常见的解释是纠错码（ECC）、系统固件占用、制造良率等因素让芯片无法对外提供完整的 192 GB，NVIDIA 并未公布具体构成；不同产品的可用容量也不同，例如 GB200 中每块 GPU 标称约 186 GB。因此，谈到 Blackwell B200 的可用内存时，我们会使用 180 GB，而不是完整的 192 GB。
 
 The memory is also faster, as Blackwell’s B200 HBM3e has an aggregate bandwidth up to roughly 8 TB/s per GPU. For comparison, the Hopper uses the previous generation HBM3, which delivers ~3.35 TB/s per GPU. As such, Blackwell’s memory bandwidth throughput is roughly 2.4× higher than Hopper’s.
 
@@ -148,7 +148,7 @@ Feeding data at 8 terabytes per second, the Blackwell GPU cores are kept busy cr
 
 By increasing the L2 cache size by more than 2.5× compared to Hopper’s 50 MB L2 cache, Blackwell can keep more of the neural network weights or intermediate results on chip, avoiding extra trips out to HBM. This again helps ensure the GPU’s compute units are seldom starved for data.
 
-Blackwell 把 L2 缓存容量提高到 Hopper（50 MB L2 缓存）的 2.5× 以上，因此可以把更多神经网络权重或中间结果留在片上，避免额外往返 HBM。这同样有助于确保 GPU 的计算单元很少因缺数据而挨饿。
+Blackwell 把 L2 缓存容量提高到 Hopper（50 MB L2 缓存）的 2.5× 以上，因此可以把更多神经网络权重或中间结果留在片上，避免额外往返 HBM。这同样有助于减少 GPU 计算单元因等待数据而空转的情况。
 
 Next, let’s show how the Blackwell GPU is paired with a dedicated set of reduced-precision Tensor Cores—as well as transformer-optimized hardware and software APIs from NVIDIA called the Transformer Engine. Frameworks, like PyTorch and inference engines like vLLM, support these optimizations by using libraries like CUDA, CUTLASS, and OpenAI’s Triton, which we talk about in later chapters.
 
@@ -172,7 +172,7 @@ Tensor Core 在此前几代中就已存在，但 Blackwell 的 Tensor Core 支�
 
 NVIDIA pioneered the TE to automatically adjust and use mixed precision in deep learning where critical layers use higher precision (FP16 or BF16) and less critical layers use FP8. TE automatically optimizes the balance of precision with the goal of maintaining the model’s accuracy at the lower precision.
 
-NVIDIA 率先推出了 TE，用于在深度学习中自动调整和使用混合精度（mixed precision）：关键层使用更高精度（FP16 或 BF16），不那么关键的层使用 FP8。TE 会自动优化各层精度的取舍，目标是在更低精度下保持模型的准确率。
+NVIDIA 率先推出了 TE，用于在深度学习中使用混合精度（mixed precision）：对数值敏感的层保留更高精度（FP16 或 BF16），容忍度较高的层（主要是线性层中的矩阵乘法）使用 FP8。TE 会自动管理 FP8 张量的缩放因子（scaling factor），目标是在更低精度下尽量保持模型的准确率；至于哪些层使用 FP8，通常由开发者通过 TE 的模块来指定。
 
 In the Hopper generation, the TE first introduced FP8 support, which doubled the throughput versus FP16. Blackwell takes it one step further by introducing NVIDIA FP4 (NVFP4), a 4-bit floating-point format that uses half the number of bits of FP8. FP4 is so small that it can potentially double the compute throughput of FP8. Figure 2-3 shows the relative speedup of FP8 and FP4 compared to FP16.
 
@@ -180,11 +180,11 @@ In the Hopper generation, the TE first introduced FP8 support, which doubled the
 
 An entire NVL72 rack (72 GPUs) has a theoretical Tensor Core throughput over 1.4 exaFLOPS (that’s 1.4 × 10^18) in 4-bit precision. This is a mind-boggling number that puts this single rack in the realm of the world’s fastest supercomputers—albeit at low FP4 precision. Even if real-world workloads don’t always hit that peak, the capability is there, which is astonishing.
 
-整个 NVL72 机架（72 块 GPU）在 4 位精度下的理论 Tensor Core 吞吐量超过 1.4 exaFLOPS（即 1.4 × 10^18）。这个数字足以让单个机架跻身世界最快超级计算机之列，尽管是在 FP4 低精度下。实际工作负载不一定总能达到这一峰值，但这份能力确实存在。
+整个 NVL72 机架（72 块 GPU）在 4 位精度下的理论 Tensor Core 吞吐量超过 1.4 exaFLOPS（即 1.4 × 10^18，按 2:4 结构化稀疏计）。单看数字，这足以让一个机架跻身世界最快超级计算机之列，尽管这是 FP4 低精度下的数字，而超级计算机排名通常按 FP64 计算。实际工作负载不一定总能达到这一峰值，但这份能力确实存在。
 
 Modern GPUs use a TE that adds NVFP4 support together with improved scaling and calibration. In practice, you adopt TE by using its kernels and modules in frameworks such as PyTorch. This way, FP8 and NVFP4 are applied when they preserve accuracy. This is not a fully automatic per-layer decision in all frameworks.
 
-现代 GPU 使用的 TE 增加了对 NVFP4 的支持，并改进了缩放与校准。实际使用时，你可以在 PyTorch 等框架中通过 TE 的内核和模块来启用它。这样，在能够保持准确率的地方就会采用 FP8 和 NVFP4。并不是所有框架都会全自动地逐层做出这种决策。
+现代 GPU 使用的 TE 增加了对 NVFP4 的支持，并改进了缩放与校准。实际使用时，你可以在 PyTorch 等框架中通过 TE 的核函数和模块来启用它。这样，在能够保持准确率的地方就会采用 FP8 和 NVFP4。并不是所有框架都会全自动地逐层做出这种决策。
 
 ![Figure 2-3. Relative speedup of FP8 and FP4 compared to FP16](../images/figure-2-3.png)
 
@@ -196,11 +196,11 @@ Modern GPUs use a TE that adds NVFP4 support together with improved scaling and 
 
 Advanced techniques include dynamically changing the precision for each layer of a neural network during training and inference. The goal is to use the lowest precision that will still preserve model accuracy for each of those layers. For example, the TE might keep the first layers of a neural net in FP16 since early layers can be sensitive to noise. But, based on heuristics, it could decide to use FP8 or FP4 for later layers that are more tolerant—or for giant embedding matrices where high precision isn’t as critical.
 
-更高级的技术会在训练和推理期间动态改变神经网络每一层的精度，目标是让每一层都使用仍能保持模型准确率的最低精度。举例来说，TE 可能会把神经网络的最初几层保持在 FP16，因为早期层可能对噪声较为敏感。但它也可以根据启发式规则，对容忍度更高的后续层，或对高精度不那么关键的巨型嵌入矩阵，使用 FP8 或 FP4。
+更高级的技术会在训练和推理期间动态改变神经网络每一层的精度，目标是让每一层都使用仍能保持模型准确率的最低精度。举例来说，可以把神经网络的最初几层保持在 FP16 或 BF16，因为早期层可能对噪声较为敏感；再根据经验规则，对容忍度更高的后续层使用 FP8 或 FP4。实践中，嵌入层和输出层通常也保留较高精度。这类逐层的精度选择目前主要由开发者或框架的量化配置决定，而不是由 TE 自动完成。
 
 All of this can happen under the hood in NVIDIA libraries and AI frameworks like PyTorch. As a user, you just enable mixed precision, and the result is a huge speedup that essentially comes “for free.” We’ll discuss mixed precision in Chapter 9, but just know that many LLMs today use mixed precision for this reason. These reduced precisions improve training speed compared to FP16 and FP32—and reduce accuracy loss. Blackwell was built to make FP8 and FP4 accessible and efficient.
 
-所有这些都可以在 NVIDIA 的库和 PyTorch 这类 AI 框架的底层悄然发生。作为用户，你只需启用混合精度，就能几乎“免费”地获得巨大的加速。第 9 章会讨论混合精度，这里只需知道，如今许多大语言模型（large language model，LLM）正是出于这个原因而使用混合精度。相较 FP16 和 FP32，这些降精度格式提升了训练速度，并减少了准确率损失。Blackwell 的设计初衷正是让 FP8 和 FP4 既易于使用又高效。
+所有这些都可以在 NVIDIA 的库和 PyTorch 这类 AI 框架的底层悄然发生。作为用户，你只需启用混合精度，就能几乎“免费”地获得巨大的加速。第 9 章会讨论混合精度，这里只需知道，如今许多大语言模型（large language model，LLM）正是出于这个原因而使用混合精度。相较 FP16 和 FP32，这些降精度格式提升了训练速度，同时把准确率损失控制在很小的范围内。Blackwell 的设计初衷正是让 FP8 和 FP4 既易于使用又高效。
 
 These reduced-precision formats reduce memory usage as well. Using FP4 halves the memory needed per parameter compared to FP8 (and FP8 halves FP16 memory usage), meaning you can pack an even larger model into the GPU’s memory.
 
@@ -212,11 +212,11 @@ NVIDIA 实际上是在押注 AI 的未来属于更低精度的算术，并让 Bl
 
 To illustrate the generational leap forward from Hopper to Blackwell, NVIDIA reported an H100-based system could generate only about 3.4 tokens per second per GPU for a large 1.8-trillion-parameter MoE model—with over 5 seconds of latency for the first token. This is too slow for interactive use.
 
-为了说明从 Hopper 到 Blackwell 的代际飞跃，NVIDIA 报告称：对于一个庞大的 1.8 万亿参数 MoE（mixture of experts，混合专家）模型，基于 H100 的系统每块 GPU 只能生成约 3.4 个 token/秒，首个 token 的延迟还超过 5 秒，对交互式使用来说太慢了。
+为了说明从 Hopper 到 Blackwell 的代际飞跃，NVIDIA 公布了一组预测数据：对于一个 1.8 万亿参数的 MoE（mixture of experts，混合专家）模型，在首 token 延迟不超过 5 秒、token 间延迟 50 毫秒（实时交互水平）的约束下，基于 H100 的系统每块 GPU 只能生成约 3.4 个 token/秒，吞吐量很低。
 
 The Blackwell-based system (NVL72) ran the same model with around 150 tokens per second per GPU and a low first-token latency of ~50 milliseconds. That is roughly 30× the real-time throughput improvement over the Hopper generation. The NVL72 allowed this massive model to serve real-time responses—opening it up to many more low-latency use cases.
 
-基于 Blackwell 的系统（NVL72）运行同一模型，每块 GPU 约达 150 个 token/秒，首 token 延迟低至 ~50 毫秒。实时吞吐量约为 Hopper 一代的 30×。NVL72 让这个庞大的模型能够提供实时响应，支持更多低延迟的应用场景。
+在同样的延迟约束下，基于 Blackwell 的系统（NVL72）运行同一模型，每块 GPU 的吞吐量可达每秒一百多个 token，约为 Hopper 一代的 30×。NVL72 让这个庞大的模型在实时响应的同时保持高吞吐，支持更多低延迟的应用场景。
 
 This speedup came from raw FLOPS, the combination of faster GPUs, lower precision (FP4) usage, and the NVLink interconnect keeping the GPUs fed with data. It underscores how a holistic design that spans across both compute and communication can translate into real-world performance gains.
 
@@ -224,7 +224,7 @@ This speedup came from raw FLOPS, the combination of faster GPUs, lower precisio
 
 In essence, Blackwell GPUs are more powerful, smarter, and better fed with data than their predecessors. They chew through math faster, thanks to Tensor Cores, TE, and low precision. Additionally, the system architecture ensures that data is made available quickly thanks to huge memory bandwidth, large caches, and NVLink.
 
-本质上，Blackwell GPU 比它们的前辈更强大、更聪明，也被数据喂得更饱。得益于 Tensor Core、TE 和低精度，它们处理数学运算的速度更快。此外，凭借巨大的内存带宽、大容量缓存和 NVLink，系统架构能确保数据迅速就位。
+本质上，Blackwell GPU 比它们的前辈更强大、更聪明，数据供给也更充足。得益于 Tensor Core、TE 和低精度，它们处理数学运算的速度更快。此外，凭借巨大的内存带宽、大容量缓存和 NVLink，系统架构能确保数据迅速就位。
 
 Before moving on, let’s quickly discuss the hierarchy inside the GPU, as this is useful to understand performance tuning later.
 
@@ -248,7 +248,7 @@ Each Blackwell GPU, like its predecessors, consists of many streaming multiproce
 
 Each SM contains a bunch of arithmetic units (for FP32, INT32, etc.), Tensor Cores for matrix math, load/store units for memory operations, and some special function units for things like transcendental math. The GPU also has its own small pool of superfast memory, including registers, shared memory, and L1 cache.
 
-每个 SM 都包含一批算术单元（用于 FP32、INT32 等）、用于矩阵运算的 Tensor Core、用于内存操作的加载/存储单元，以及一些用于超越函数运算等任务的特殊功能单元。GPU 还拥有自己的一小块超快内存，包括寄存器、共享内存和 L1 缓存。
+每个 SM 都包含一批算术单元（用于 FP32、INT32 等）、用于矩阵运算的 Tensor Core、用于内存操作的加载/存储单元，以及一些用于超越函数运算等任务的特殊功能单元。每个 SM 还拥有自己的一小块超快内存，包括寄存器、共享内存和 L1 缓存。
 
 An SM executes threads in fixed-size groups known as warps, with each warp containing exactly 32 threads that execute the exact same instructions in lockstep. This is called the single instruction, multiple threads (SIMT) execution model.
 
@@ -260,7 +260,7 @@ SM 并行执行许多活跃的线程束，以帮助掩盖某个线程等待从�
 
 A high-end GPU like Blackwell will have hundreds of SMs. Each SM is capable of running thousands of threads concurrently. This is how we get tens of thousands of active threads onto a single GPU. All those SMs share a 126 MB L2 cache, as we mentioned earlier, and share the memory controllers that connect to the HBM. The memory hierarchy contains registers (per thread) → shared memory (per thread block, on each SM) → L1 cache (per SM) → L2 cache (shared across all SMs on the GPU) → HBM memory (off chip), as shown in Figure 2-5.
 
-像 Blackwell 这样的高端 GPU 有数百个 SM，每个 SM 都能并发运行数千个线程，所以单块 GPU 上可以有数万个活跃线程。正如前面提到的，所有这些 SM 共享一块 126 MB 的 L2 缓存，并共享连接到 HBM 的内存控制器。如图 2-5 所示，内存层级依次为：寄存器（每线程）→ 共享内存（每线程块，位于各 SM 上）→ L1 缓存（每 SM）→ L2 缓存（在 GPU 上所有 SM 之间共享）→ HBM 内存（片外）。
+像 Blackwell 这样的高端 GPU 有一百多个 SM（B200 为 148 个），每个 SM 最多可同时驻留 2,048 个线程，所以单块 GPU 上可以有数十万个活跃线程。正如前面提到的，所有这些 SM 共享一块 126 MB 的 L2 缓存，并共享连接到 HBM 的内存控制器。如图 2-5 所示，内存层级依次为：寄存器（每线程）→ 共享内存（每线程块，位于各 SM 上）→ L1 缓存（每 SM）→ L2 缓存（在 GPU 上所有 SM 之间共享）→ HBM 内存（片外）。
 
 ![Figure 2-5. GPU memory hierarchy](../images/figure-2-5.png)
 
@@ -272,15 +272,15 @@ A high-end GPU like Blackwell will have hundreds of SMs. Each SM is capable of r
 
 For best performance, data needs to stay as high in that hierarchy as possible. If every operation went out to HBM even at 8 TB/s, the GPU would stall too often due to the increased latency of accessing off-chip memory. By keeping reusable data in SM local memory or L2 cache, the GPU can achieve enormous throughput. The Blackwell architecture’s doubling of cache and bandwidth is aimed exactly at keeping the GPU beast fed and happy.
 
-为了获得最佳性能，数据需要尽可能保留在该层级的高处。即便 HBM 有 8 TB/s 的速率，如果每个操作都要访问 HBM，GPU 也会因为片外内存的访问延迟而过于频繁地停顿。把可复用的数据保留在 SM 本地内存或 L2 缓存中，GPU 就能实现惊人的吞吐量。Blackwell 架构把缓存和带宽翻倍，其目标正是让这头 GPU 巨兽吃得饱、跑得欢。
+为了获得最佳性能，数据需要尽可能保留在该层级的高处。即便 HBM 有 8 TB/s 的速率，如果每个操作都要访问 HBM，GPU 也会因为片外内存的访问延迟而过于频繁地停顿。把可复用的数据保留在 SM 本地内存或 L2 缓存中，GPU 就能实现惊人的吞吐量。Blackwell 架构大幅提升了缓存容量和内存带宽（L2 缓存约为 Hopper 的 2.5 倍，HBM 带宽约为 2.4 倍），目标正是让 GPU 持续获得足够的数据。
 
 As performance engineers, we’ll see many examples where a kernel’s performance is bound by compute as well as memory traffic and throughput. NVIDIA clearly designed Blackwell so that, for many AI workloads, the balance between FLOPS and memory bandwidth is well-matched.
 
-作为性能工程师，我们会看到许多例子：一个内核的性能既受制于计算，也受制于内存流量与吞吐量。NVIDIA 在设计 Blackwell 时显然考虑到了这一点：对许多 AI 工作负载而言，FLOPS 与内存带宽的配比恰到好处。
+作为性能工程师，我们会看到许多例子：一个核函数的性能既受制于计算，也受制于内存流量与吞吐量。NVIDIA 在设计 Blackwell 时显然考虑到了这一点：对许多 AI 工作负载而言，FLOPS 与内存带宽的配比恰到好处。
 
 Blackwell’s design balances compute and memory so that for many AI kernels the GPUs can keep computing with minimal stalls. In practice, well-optimized dense math operations can reuse data from on-chip memory to approach peak FLOPS without being severely memory bound.
 
-Blackwell 的设计平衡了计算与内存，因此在许多 AI 内核中，GPU 能以极少的停顿持续计算。实际上，经过良好优化的稠密数学运算可以复用片上内存中的数据，从而逼近峰值 FLOPS，而不会严重受限于内存。
+Blackwell 的设计平衡了计算与内存，因此在许多 AI 核函数中，GPU 能以极少的停顿持续计算。实际上，经过良好优化的稠密数学运算可以复用片上内存中的数据，从而逼近峰值 FLOPS，而不会严重受限于内存。
 
 All of this means that, given well-optimized code, the GPUs will often be busy computing rather than waiting on data. Note that certain operations like huge reductions or random memory accesses can still be memory bound, but the updated GPU, memory, and interconnect hardware make this a bit less of an issue.
 
@@ -372,7 +372,7 @@ Each switch tray exposes 144 NVLink ports to fully connect the 18 NVLink links o
 
 The aggregate bisection bandwidth across the entire 72-GPU network is about 130 TB/s within an NVL72 rack. For perspective, that is many times higher than even a top-end InfiniBand cluster of similar scale. The design exposes a fully connected, high-bandwidth fabric with a global address space across GPUs. This allows efficient collectives and one-sided operations while preserving explicit software control over synchronization and consistency.
 
-在一个 NVL72 机架内，整张 72-GPU 网络的聚合对分带宽约为 130 TB/s。作为参照，这比同等规模的顶级 InfiniBand 集群还要高出许多倍。这一设计对外呈现出一张全互连的高带宽网络结构，并在各 GPU 之间提供全局地址空间。这既支持高效的集合通信与单边操作，又保留了软件对同步与一致性的显式控制。
+在一个 NVL72 机架内，72 块 GPU 的 NVLink 聚合带宽约为 130 TB/s。这是各 GPU 双向带宽之和，严格意义上的对分带宽约为它的一半。作为参照，这比同等规模的顶级 InfiniBand 集群还要高出许多倍。这一设计对外呈现出一张全互连的高带宽网络结构，并在各 GPU 之间提供全局地址空间。这既支持高效的集合通信与单边操作，又保留了软件对同步与一致性的显式控制。
 
 ### Multi-GPU Programming
 
@@ -388,7 +388,7 @@ Remote direct memory access (RDMA) is a network technology that enables direct, 
 
 GPUDirect RDMA, NVIDIA’s implementation of the RDMA protocol, enables network interface controllers (NICs) to register GPU memory and perform RDMA directly to and from GPU memory using the nvidia-peermem driver. This allows GPUs to exchange data and execute atomic operations across nodes without involving the CPU. This allows NICs to perform direct DMA to and from GPU memory without staging through host RAM.
 
-GPUDirect RDMA 是 NVIDIA 对 RDMA 协议的实现，它借助 nvidia-peermem 驱动，使网卡（network interface card，NIC）能够注册 GPU 内存，并直接对 GPU 内存执行 RDMA 读写。这样，GPU 无需 CPU 参与就能跨节点交换数据、执行原子操作，NIC 也能直接对 GPU 内存执行 DMA，不必经由主机 RAM 中转。
+GPUDirect RDMA 是 NVIDIA 让网卡直接读写 GPU 内存的技术。它借助 nvidia-peermem 驱动（或 Linux 的 dma-buf 机制），使网卡（network interface card，NIC）能够注册 GPU 内存，并直接对 GPU 内存执行 RDMA 读写。这样，GPU 无需 CPU 参与就能跨节点交换数据，NIC 也能直接对 GPU 内存执行 DMA，不必经由主机 RAM 中转。
 
 Remote atomics and one-sided operations across nodes are provided by upper-layer libraries such as NVSHMEM, which implement these semantics over RDMA transports. Note that GPUDirect RDMA supplies the direct data path rather than the atomic APIs themselves. Distributed training and inference workloads need to synchronize and exchange information frequently across many GPUs.
 
@@ -400,7 +400,7 @@ Traditionally, the GPUs are in different compute nodes and racks. As such, synch
 
 With an NVL72 system, those exchanges happen over NVLink and NVSwitch at a superfast pace. This means you can scale your training job or inference cluster up to 72 GPUs with minimal communication overhead. And since the GPUs spend far less time waiting for data from one another, overall throughput scales near-linearly up to 72 GPUs.
 
-而在 NVL72 系统中，这些数据交换通过 NVLink 和 NVSwitch 以超高速完成。因此，你可以用极小的通信开销把训练作业或推理集群扩展到 72 块 GPU。由于 GPU 等待彼此数据的时间大幅减少，在 72 块 GPU 以内，整体吞吐量几乎呈线性扩展。
+而在 NVL72 系统中，这些数据交换通过 NVLink 和 NVSwitch 以超高速完成。因此，你可以用极小的通信开销把训练作业或推理集群扩展到 72 块 GPU。由于 GPU 等待彼此数据的时间大幅减少，在 72 块 GPU 以内，许多工作负载的整体吞吐量都能接近线性扩展。
 
 In contrast, consider scaling the same job across a similarly sized 72-GPU H100 cluster of nine separate compute servers—each with eight Hopper H100 GPUs. This configuration requires InfiniBand, which will create network bottlenecks that greatly reduce the cluster’s scaling efficiency.
 
@@ -412,15 +412,15 @@ Let’s analyze and compare the NVL72 and 72-GPU H100 clusters using concrete nu
 
 The NVL72 network offers substantially higher per-GPU bandwidth and lower latency than host-NIC fabrics. Specifically, NVLink 5 provides about 1.8 TB/s of aggregate bandwidth per GPU, whereas modern host NICs provide about 50–100 GB/s per port at 400–800 Gb/s line rates. All of this decreases collective-operation overhead down from tens of percent down to just a few percent.
 
-相较于基于主机网卡的交换网络，NVL72 网络提供了高得多的单 GPU 带宽和更低的延迟。具体来说，NVLink 5 为每 GPU 提供约 1.8 TB/s 的聚合带宽，而现代主机网卡在 400–800 Gb/s 线速下每端口只有约 50–100 GB/s。这些因素加在一起，把集合通信操作的开销从数十个百分点降到了几个百分点。
+相较于基于主机网卡的交换网络，NVL72 网络提供了高得多的单 GPU 带宽和更低的延迟。具体来说，NVLink 5 为每 GPU 提供约 1.8 TB/s 的双向聚合带宽（单向约 900 GB/s），而现代主机网卡在 400–800 Gb/s 线速下每端口单向只有约 50–100 GB/s。这些因素加在一起，可以把集合通信操作的开销从数十个百分点降到几个百分点。
 
 In practical terms, collective overhead is substantially lower within an NVLink-connected NVL72 system versus a traditional node-to-node fabric, but the exact fraction of iteration time is workload-dependent. For example, NVIDIA reported that a 1.8-trillion-parameter MoE model improved from about 3.4 tokens per second per GPU with over 5 seconds time to first token on H100 to about 150 tokens per second per GPU with roughly 50 ms time to first token on GB200 NVL72. This speedup is largely due to eliminating inter-GPU communication bottlenecks inside the NVL72 rack in addition to Blackwell’s higher compute throughput.
 
-实际上，在 NVLink 互连的 NVL72 系统内部，集合通信开销比传统的节点间交换网络要低得多，但它占迭代时间的确切比例取决于具体工作负载。举例来说，NVIDIA 报告称，一个 1.8 万亿参数的 MoE 模型，在 H100 上大约是每 GPU 每秒 3.4 个 token、首 token 时间超过 5 秒，而在 GB200 NVL72 上则提升到大约每 GPU 每秒 150 个 token、首 token 时间约 50 ms。这种加速在很大程度上归功于消除了 NVL72 机架内部的 GPU 间通信瓶颈，同时也得益于 Blackwell 更高的计算吞吐量。
+实际上，在 NVLink 互连的 NVL72 系统内部，集合通信开销比传统的节点间交换网络要低得多，但它占迭代时间的确切比例取决于具体工作负载。举例来说，NVIDIA 公布的预测数据显示，一个 1.8 万亿参数的 MoE 模型在首 token 延迟 5 秒、token 间延迟 50 ms 的相同约束下，H100 集群每 GPU 每秒约生成 3.4 个 token，GB200 NVL72 则提升到约 30 倍。这种加速在很大程度上归功于消除了 NVL72 机架内部的 GPU 间通信瓶颈，同时也得益于 Blackwell 更高的计算吞吐量和 FP4 精度。
 
 Within a single NVL72 rack, communication is so fast that communication bottlenecks become low priority as they are almost completely eliminated, whereas communication in traditional InfiniBand and Ethernet clusters is often the primary bottleneck and needs careful optimization and tuning at the software level.
 
-在单个 NVL72 机架内部，通信速度极快，通信瓶颈几乎完全消失，成了次要问题；相比之下，传统 InfiniBand 和以太网集群中的通信往往是首要瓶颈，需要在软件层面精心优化和调优。
+在单个 NVL72 机架内部，通信速度极快，通信瓶颈大为缓解，成了次要问题；相比之下，传统 InfiniBand 和以太网集群中的通信往往是首要瓶颈，需要在软件层面精心优化和调优。
 
 In short, you should design and implement software that exploits the NVL72 configuration by keeping as much of the workload’s communication inside the rack (“intra-rack”) as possible to take advantage of the high-speed NVLink and NVSwitch hardware. Use the slower InfiniBand- or Ethernet-based communication between racks (“inter-rack”) only when absolutely necessary to scale beyond the NVL72’s compute and memory resources.
 
@@ -448,11 +448,11 @@ NVSwitch 网络结构可以直接合并部分结果，数据不必再流回 GPU�
 
 SHARP’s increased efficiency means that during distributed training, the heavy lifting of aggregating gradients or synchronizing parameters is handled by the NVSwitch’s dedicated SHARP engines. The result is much more efficient scaling across both intra-rack and inter-rack configurations.
 
-SHARP 的效率优势在于：分布式训练期间，聚合梯度、同步参数这类繁重工作由 NVSwitch 上专用的 SHARP 引擎处理。因此，无论是机架内还是机架间配置，扩展效率都大幅提升。
+SHARP 的效率优势在于：分布式训练期间，聚合梯度、同步参数这类繁重工作可以交给交换机上专用的 SHARP 引擎处理。机架内由 NVSwitch 负责，机架间则可由 Quantum InfiniBand 交换机上的 SHARP 负责。因此，无论是机架内还是机架间配置，扩展效率都能明显提升。
 
 With SHARP, you’ll see near-linear performance improvements even as the number of GPUs grows. This in-network computing capability is especially critical for training ultralarge models, where every microsecond saved on collective operations can translate into substantial overall speedups.
 
-有了 SHARP，即便 GPU 数量不断增长，你也能看到近乎线性的性能提升。这种网络内计算能力对训练超大模型尤其关键。在集合通信操作上每节省一微秒，都可能带来显著的整体加速。
+有了 SHARP，即便 GPU 数量不断增长，扩展也能更接近线性。这种网络内计算能力对训练超大模型尤其关键。在集合通信操作上每节省一微秒，都可能带来显著的整体加速。
 
 > SHARP is one of the most impactful innovations that NVIDIA received during their 2019–2020 acquisition of Mellanox. You should explore SHARP if you are not currently using it. SHARP can significantly reduce latency and traffic for collectives and often improves scaling efficiency for communication-bound training.
 
@@ -476,7 +476,7 @@ In the NVL72 design, the BlueField-3 DPU handles line-rate packet processing, RD
 
 GB200/GB300 NVL72 racks integrate with Quantum-X800 InfiniBand or Spectrum-X800 Ethernet fabrics. The compute trays commonly use four ConnectX-8 800 Gb/s NICs per node for high external bandwidth. BlueField-3 DPUs are used where in-network acceleration or offload is required for storage, security, and control-plane tasks.
 
-GB200/GB300 NVL72 机架可与 Quantum-X800 InfiniBand 或 Spectrum-X800 以太网结构集成。计算托盘通常每个节点使用四块 ConnectX-8 800 Gb/s 网卡，以获得高对外带宽。在存储、安全和控制平面任务需要网络内加速或卸载时，则使用 BlueField-3 DPU。
+GB200/GB300 NVL72 机架可与 Quantum-X800 InfiniBand 或 Spectrum-X800 以太网结构集成。GB300 NVL72 的计算托盘通常每个节点使用四块 ConnectX-8 800 Gb/s 网卡，以获得高对外带宽；GB200 NVL72 则多为 ConnectX-7 400 Gb/s 网卡。在存储、安全和控制平面任务需要网络内加速或卸载时，则使用 BlueField-3 DPU。
 
 With four 800 Gb/s NICs, it is 3.2 Tbit/s per compute node and about 57.6 Tbit/s per rack (57.6 Tbit/s = 3.2 Tbit/s per node × 18 nodes). While this throughput is eye-popping, remember that when you exit the rack, you still need an ultrafast network. This way, multirack scaling isn’t bottlenecked at the rack boundary. NVIDIA calls these multirack deployments AI factories. And they’ve made sure that the NVL72 can plug into a larger network fabric using these four NICs per node.
 
@@ -500,7 +500,7 @@ When scaling out to multiple NVL72 racks, NVIDIA uses Quantum-series InfiniBand 
 
 For example, an 8-rack NVL72 totaling 576 GPUs is connected as one NVLink 5 domain using the NVLink Switch System. InfiniBand or Ethernet is then used to connect that NVLink domain to other domains (e.g., other NVL72 racks) or to external storage (though the performance for cross-rack InfiniBand or Ethernet communication will be lower than the intra-rack NVLink/NVSwitch communication).
 
-例如，由 8 个机架、共 576 块 GPU 组成的 NVL72 通过 NVLink Switch System 连接成一个 NVLink 5 域，然后再用 InfiniBand 或以太网把这个 NVLink 域连接到其他域（例如其他 NVL72 机架）或外部存储。不过，跨机架的 InfiniBand 或以太网通信性能会低于机架内部的 NVLink/NVSwitch 通信。
+例如，NVLink 5 的 NVLink Switch System 在规格上最多可以把 8 个机架、共 576 块 GPU 连接成一个 NVLink 5 域，但已部署的 GB200/GB300 系统大多以单个 72-GPU 机架为一个 NVLink 域。在此之上，再用 InfiniBand 或以太网把 NVLink 域连接到其他域（例如其他 NVL72 机架）或外部存储。不过，跨机架的 InfiniBand 或以太网通信性能会低于机架内部的 NVLink/NVSwitch 通信。
 
 In short, InfiniBand and Ethernet NICs such as NVIDIA’s ConnectX and BlueField DPU are typically used alongside NVLink. These provide high-bandwidth connectivity between racks and also offload protocols using in-network computing on DPUs.
 
@@ -512,7 +512,7 @@ In short, InfiniBand and Ethernet NICs such as NVIDIA’s ConnectX and BlueField
 
 Because NVL72 is such a complex system, NVIDIA delivers it as a preintegrated rack “appliance” in a single cabinet. It comes assembled with all 18 compute nodes, all 9 NVSwitch units, internal NVLink cabling, power distribution, and a cooling system. The idea is that an organization can order this as a unit that is ready to go when it arrives. One simply connects the rack to facility power, hooks up the water cooling interfaces, connects the InfiniBand cables to your network, and powers it on.
 
-NVL72 是一套非常复杂的系统，因此 NVIDIA 把它做成预集成的机架“一体机”，装在单个机柜中交付。它出厂时已组装好全部 18 个计算节点、全部 9 个 NVSwitch 单元、内部 NVLink 布线、供电分配以及冷却系统。其理念是：一家机构可以把它作为一个整体订购，到货即用。你只需把机架接上设施电源、连好水冷接口、把 InfiniBand 线缆接入你的网络，然后开机即可。
+NVL72 是一套非常复杂的系统，因此 NVIDIA 与合作伙伴把它做成预集成的机架“一体机”，装在单个机柜中交付。它出厂时已组装好全部 18 个计算节点、全部 9 个 NVSwitch 单元、内部 NVLink 布线、供电分配以及冷却系统。其理念是：一家机构可以把它作为一个整体订购，到货即用。你只需把机架接上设施电源、连好水冷接口、把 InfiniBand 线缆接入你的网络，然后开机即可。
 
 The system is essentially ready for use out of the box, requiring only minimal setup to begin running AI workloads. There is no need to individually cable 72 GPUs with NVLink, as NVIDIA has already done this inside the rack for you. Even the liquid cooling setup is self-contained, as we’ll discuss soon.
 
@@ -524,7 +524,7 @@ This appliance approach accelerates deployment and ensures that the system is bu
 
 In short, the NVL72 rack is designed to be dropped into your environment and ready to run production AI workloads right out of the box. It doesn’t need any manual installation or complex configuration.
 
-简而言之，NVL72 机架的设计目标就是能够直接放入你的环境，开箱即可运行生产级 AI 工作负载。它不需要任何手动安装或复杂配置。
+简而言之，NVL72 机架的设计目标就是能够直接放入你的环境，开箱即可运行生产级 AI 工作负载，无需现场组装硬件或布设 NVLink 线缆。不过，固件、驱动和 Fabric Manager 等软件层面的配置与验证仍不可省略。
 
 ### Co-Packaged Optics: Future of Networking Hardware
 
@@ -532,7 +532,7 @@ In short, the NVL72 rack is designed to be dropped into your environment and rea
 
 As networking data throughput rates climb to 800 Gbit/s, 1.6 Tbit/s, and beyond, NVIDIA has begun integrating silicon photonics and co-packaged optics (CPO) into its networking hardware. This includes the Quantum-X800 InfiniBand and Spectrum-X800 Ethernet platforms. These platforms ship with 800 Gb/s end-to-end connectivity and in-network computing features (e.g., SHARP). With CPO, the optical transmitters are integrated right next to the switch silicon. This drastically shortens electrical pathways, enabling even higher bandwidth links between racks, reducing power draw, and improving overall communication efficiency.
 
-随着网络数据吞吐速率攀升到 800 Gbit/s、1.6 Tbit/s 乃至更高，NVIDIA 已开始把硅光子学和共封装光学（co-packaged optics，CPO）集成到网络硬件中。这包括 Quantum-X800 InfiniBand 和 Spectrum-X800 以太网平台。这些平台出厂即具备 800 Gb/s 的端到端连接能力以及网络内计算特性（例如 SHARP）。采用 CPO 时，光发射器直接集成在交换芯片旁边，电气路径因此大幅缩短，机架之间的链路带宽更高、功耗更低，整体通信效率也随之提升。
+随着网络数据吞吐速率攀升到 800 Gbit/s、1.6 Tbit/s 乃至更高，NVIDIA 已开始把硅光子学和共封装光学（co-packaged optics，CPO）集成到网络硬件中。这涉及 Quantum-X800 InfiniBand 和 Spectrum-X800 以太网平台，NVIDIA 随后还推出了采用 CPO 的 Quantum-X Photonics 与 Spectrum-X Photonics 交换机。这些平台具备 800 Gb/s 的端到端连接能力以及网络内计算特性（例如 SHARP）。采用 CPO 时，光引擎直接集成在交换芯片旁边，电气路径因此大幅缩短，机架之间的链路带宽更高、功耗更低，整体通信效率也随之提升。
 
 In practical terms, technologies like CPO are paving the way to connect hundreds and thousands of racks (AI factories) into a single unified fabric in which inter-rack bandwidth is no longer the bottleneck. Such optical networking advancements are crucial to the high-performance, inter-rack bandwidth needed to ensure that the network can keep up with the GPUs at ultrascale.
 
@@ -600,7 +600,7 @@ Typically, the rack will have quick-disconnect couplings for each node so you ca
 
 The facility provides chilled water at 20–30°C. The water absorbs the heat through the heat exchanger. The warmed-up water is then pumped back into the chillers or cooling towers to be cooled again. In modern designs, they might even run warm water cooling, in which chilled water comes into the system at 30°C and leaves at 45°C. The water can then be cooled by evaporative cooling towers without active refrigeration, improving overall efficiency. The point is, water, or a liquid coolant, can carry far more heat per unit of flow than air, so liquid cooling is vastly more effective when running at high watts in small spaces.
 
-设施提供 20–30°C 的冷冻水，水在热交换器中吸收热量，升温后再被泵回冷水机组或冷却塔重新冷却。在现代设计中，甚至可能采用温水冷却：冷却水以 30°C 进入系统、以 45°C 离开。这样，水可以直接由蒸发式冷却塔冷却，不需要主动制冷，整体效率更高。关键在于，单位流量的水（或液态冷却剂）能带走的热量远多于空气，因此在小空间内以高功率运行时，液冷的效果要好得多。
+设施提供 20–30°C 的冷却水，水在热交换器中吸收热量，升温后再被泵回冷水机组或冷却塔重新冷却。在现代设计中，甚至可能采用温水冷却：冷却水以 30°C 进入系统、以 45°C 离开。这样，水可以直接由蒸发式冷却塔冷却，不需要主动制冷，整体效率更高。关键在于，单位流量的水（或液态冷却剂）能带走的热量远多于空气，因此在小空间内以高功率运行时，液冷的效果要好得多。
 
 By keeping the GPU and CPU temperatures much lower than they would be with air, liquid cooling reduces thermal GPU throttling. The GPUs can sustain their maximum clocks without hitting temperature limits. Also, running chips cooler improves reliability and even efficiency since power leakage is lower when running at lower temperatures.
 
@@ -608,7 +608,7 @@ By keeping the GPU and CPU temperatures much lower than they would be with air, 
 
 The NVL72 keeps GPU temps in the 50–70°C range under load, which is excellent for such power-hungry devices. The cold plates and coolant loops have been engineered very carefully to allow each GPU to dump 1,000 W and each CPU to dump 500 W into the system. In addition, the coolant flow rate has to be sufficient to remove that heat quickly. A rough estimate shows on the order of 150–200 liters per minute at a 10–12°C water temperature rise to dissipate about 130 kW.
 
-在负载下，NVL72 把 GPU 温度维持在 50–70°C 区间，对于如此耗电的器件而言，这已相当出色。冷板和冷却回路经过了极为精心的设计，能让每块 GPU 向系统排出 1,000 W 热量，每颗 CPU 排出 500 W。此外，冷却液流量必须足以快速带走这些热量。粗略估算表明，在水温升高 10–12°C 的情况下，约需每分钟 150–200 升的流量，才能耗散约 130 kW 的热量。
+在负载下，NVL72 把 GPU 温度维持在 50–70°C 区间，对于如此耗电的器件而言，这已相当出色。冷板和冷却回路经过了极为精心的设计，能让每块 GPU 向系统排出 1,000 W 以上（最高约 1,200 W）的热量，每颗 CPU 排出 500 W。此外，冷却液流量必须足以快速带走这些热量。粗略估算表明，在水温升高 10–12°C 的情况下，约需每分钟 150–200 升的流量，才能耗散约 130 kW 的热量。
 
 The system undoubtedly has sensors and controls for coolant temperature, pressure, and leak detection. If a leak is detected from its drip or pressure-loss sensors, the system can shut down or isolate that section quickly. It’s recommended to use self-sealing connections—and perhaps a secondary containment tray—to minimize the risk of leaking fluids.
 
@@ -648,11 +648,11 @@ When you have a machine this powerful, you want to make sure you’re getting th
 
 As a performance engineer, you’d keep an eye on these during training runs and inference workloads. Ideally, you want your GPUs to be near 100% utilized most of the time during a training job. If you see GPUs at 50% utilization, that means something is keeping them idle for half the time. Perhaps there is a data loading bottleneck or a synchronization issue.
 
-作为性能工程师，你会在训练运行和推理工作负载期间留意这些指标。理想情况下，在训练任务的大部分时间里，GPU 利用率都应接近 100%。如果 GPU 利用率只有 50%，说明有某种因素让它们一半时间都在空闲，可能是数据加载瓶颈，也可能是同步问题。
+作为性能工程师，你会在训练运行和推理工作负载期间留意这些指标。理想情况下，在训练任务的大部分时间里，GPU 利用率都应接近 100%。如果 GPU 利用率只有 50%，说明有某种因素让它们一半时间都在空闲，可能是数据加载瓶颈，也可能是同步问题。要注意，nvidia-smi 和 DCGM 报告的 GPU 利用率只表示有核函数在运行的时间占比，即便接近 100%，SM 也未必被充分利用；要判断计算单元的实际繁忙程度，还需结合 SM 活跃度、Tensor Core 活跃度等指标。
 
 Similarly, you can monitor the NVLink usage. If your NVLink links are saturating frequently, communication is likely the culprit. The BlueField DPUs and NICs have their own statistics that are monitored to ensure that you’re not saturating your storage links when reading data. Modern systems like the NVL72 expose this telemetry.
 
-同样，你可以监控 NVLink 的使用情况。如果 NVLink 链路频繁饱和，罪魁祸首很可能是通信。BlueField DPU 和网卡也有各自的统计数据可供监控，以确保在读取数据时不会把存储链路打满。像 NVL72 这样的现代系统会提供这类遥测数据。
+同样，你可以监控 NVLink 的使用情况。如果 NVLink 链路频繁饱和，罪魁祸首很可能是通信。BlueField DPU 和网卡也有各自的统计数据可供监控，以确保读取数据时存储链路不会饱和。像 NVL72 这样的现代系统会提供这类遥测数据。
 
 Power monitoring is also crucial. At ~130 kW, even a small inefficiency or misconfiguration can waste a lot of power and money. The system likely lets you monitor power draw per node or per GPU. Administrators might cap the power or clocks of GPUs if full performance isn’t needed, to save energy.
 
@@ -660,7 +660,7 @@ Power monitoring is also crucial. At ~130 kW, even a small inefficiency or misco
 
 NVIDIA GPUs allow setting power limits. For instance, if you’re running a smaller job that doesn’t need every last drop of performance, you could dial down GPU clocks to improve efficiency—measured in performance per watt—and still meet your throughput requirement. This could save kilowatts of power in the process. Over weeks of training, this can translate to significant savings and cost efficiency.
 
-NVIDIA GPU 允许设置功率上限。举例来说，如果你运行的是较小的任务，不需要榨干每一分性能，就可以调低 GPU 时钟频率来提升效率（以每瓦性能衡量），同时仍然满足吞吐量要求。这样可能节省数千瓦的功率，放到数周的训练里，就能带来可观的节省与成本效益。
+NVIDIA GPU 允许设置功率上限。举例来说，如果你运行的是较小的任务，不需要用尽每一分性能，就可以调低 GPU 时钟频率来提升效率（以每瓦性能衡量），同时仍然满足吞吐量要求。这样可能节省数千瓦的功率，放到数周的训练里，就能带来可观的节省与成本效益。
 
 ## Sharing and Scheduling
 
@@ -736,11 +736,11 @@ At the time of writing, the Grace Blackwell NVL72 platform represents the state-
 
 NVIDIA’s Blackwell Ultra (B300) and corresponding Grace Blackwell Ultra Superchip (GB300) are a drop-in upgrade to the NVL72 architecture. Each Blackwell Ultra B300 GPU has approximately 50% more memory capacity (288 GB) than the B200 (180 GB)—as well as 1.5× higher AI compute performance and larger on-die accelerators specifically designed for attention operations and reduced precision (e.g., NVFP4). This translates to the Blackwell B300 producing 45-50% higher inference throughput than the B200.
 
-NVIDIA 的 Blackwell Ultra（B300）及与之对应的 Grace Blackwell Ultra Superchip（GB300）是对 NVL72 架构的直接替换式升级。每块 Blackwell Ultra B300 GPU 的内存容量（288 GB）比 B200（180 GB）多出约 50%，AI 计算性能提升 1.5×，还配有专为注意力运算和降精度（例如 NVFP4）设计的更大片上加速器。因此，Blackwell B300 的推理吞吐量比 B200 高出 45–50%。
+NVIDIA 的 Blackwell Ultra（B300）及与之对应的 Grace Blackwell Ultra Superchip（GB300）是对 NVL72 架构的直接替换式升级。每块 Blackwell Ultra B300 GPU 的内存容量（288 GB）比 B200（180 GB）多出约 50%，AI 计算性能提升 1.5×，还配有专为注意力运算和降精度（例如 NVFP4）设计的更大片上加速器。据称，B300 的推理吞吐量因此比 B200 高出 45–50%。
 
 A 72-GPU rack of GB300s consists of 36 Grace Blackwell Ultra modules (2 GPUs + 1 CPU each), ~20.7 TB of HBM (72 × 288 GB), and ~18 TB of DDR (36 × 500 GB). Combined, this is ~38 TB of fast memory per GB300 NVL72 rack. And the intra-rack NVLink and NVSwitch networks in the GB300 NVL72 Ultra use the same NVLink 5 generation as the GB200 NVL72.
 
-一个由 GB300 组成的 72-GPU 机架包含 36 个 Grace Blackwell Ultra 模块（每个模块 2 块 GPU + 1 颗 CPU）、约 20.7 TB 的 HBM（72 × 288 GB）以及约 18 TB 的 DDR（36 × 500 GB）。合计起来，每个 GB300 NVL72 机架有 ~38 TB 的高速内存。GB300 NVL72 Ultra 中的机架内 NVLink 和 NVSwitch 网络，使用的仍是与 GB200 NVL72 同一代的 NVLink 5。
+一个由 GB300 组成的 72-GPU 机架包含 36 个 Grace Blackwell Ultra 模块（每个模块 2 块 GPU + 1 颗 CPU）、约 20.7 TB 的 HBM（72 × 288 GB）以及约 18 TB 的 LPDDR5X（36 × 500 GB）。合计起来，每个 GB300 NVL72 机架有 ~38 TB 的高速内存。GB300 NVL72 中的机架内 NVLink 和 NVSwitch 网络，使用的仍是与 GB200 NVL72 同一代的 NVLink 5。
 
 In short, the GB300 is an evolutionary upgrade to the GB200, as it uses the same architecture. However, it has more of everything, including more SMs, higher memory, and faster clocks.
 
@@ -756,15 +756,15 @@ Vera Rubin Superchip（VR200）得名于一位女天文学家，她的研究为�
 
 The Vera CPU uses TSMC’s 3nm semiconductor process with more CPU cores and faster LPDDR6 memory running at approximately 1 TB/s. The Rubin GPU supports higher GPU high-bandwidth memory (HBM) running at approximately 13–14 TB/s.
 
-Vera CPU 采用台积电（TSMC）的 3nm 半导体工艺，CPU 核心更多，并配有更快的 LPDDR6 内存，速率约 1 TB/s。Rubin GPU 支持带宽更高的 GPU HBM，速率约 13–14 TB/s。
+Vera CPU 拥有 88 个 NVIDIA 自研的 Olympus 核心（兼容 Arm 架构），据报道采用台积电（TSMC）的 3nm 工艺，最多可配 1.5 TB 的 LPDDR5X 内存（SOCAMM 模组），带宽约 1.2 TB/s。Rubin GPU 采用 HBM4，NVIDIA 最初公布的带宽约为 13 TB/s，后来的规格中提升到 Blackwell 的近 3 倍（约 22 TB/s）。
 
 NVLink is also expected to move to its sixth generation, NVLink 6, which would double the CPU-to-GPU and GPU-to-GPU link bandwidth. There’s also speculation that the Vera Rubin could allow more nodes per rack—or more racks per NVLink domain—to scale beyond the 576 GPU limit of the eight-rack GB200/GB300 NVL72 cluster.
 
-NVLink 预计也将进入第六代（NVLink 6），使 CPU 到 GPU 以及 GPU 到 GPU 的链路带宽翻倍。还有推测认为，Vera Rubin 可能允许每机架容纳更多节点，或每个 NVLink 域容纳更多机架，从而突破八机架 GB200/GB300 NVL72 集群 576 块 GPU 的上限。
+NVLink 也进入了第六代（NVLink 6），CPU 到 GPU 与 GPU 到 GPU 的带宽都翻了一倍：NVLink-C2C 达到 1.8 TB/s，NVLink 6 每 GPU 达到 3.6 TB/s。还有推测认为，Vera Rubin 可能允许每机架容纳更多节点，或每个 NVLink 域容纳更多机架，从而突破 NVLink 5 规格上 576 块 GPU 的上限。
 
 The bottom line is that the Vera Rubin generation is yet another ~2× jump in most metrics, including more cores, more memory, more bandwidth, and more TFLOPS. Rubin GPUs increase SM counts to ~200 SMs per die. This could further add efficiency improvements. They could also integrate new features like second-generation FP4 or even experimental 2-bit precisions, though that’s just speculation at this point.
 
-概括而言，Vera Rubin 这一代在多数指标上又实现了约 2× 的跃升，包括更多核心、更大内存、更高带宽和更强 TFLOPS。Rubin GPU 将每裸片的 SM 数量提升到约 200 个，这可能带来进一步的效率提升。它们还可能集成一些新特性，例如第二代 FP4，甚至实验性的 2 比特精度，不过目前这还只是推测。
+概括而言，Vera Rubin 这一代在多数指标上又实现了约 2× 的跃升，包括更多核心、更大内存、更高带宽和更强 TFLOPS。Rubin GPU 由两颗计算裸片组成，共有 224 个 SM，这可能带来进一步的效率提升。它们还可能集成一些新特性，例如第二代 FP4，甚至实验性的 2 比特精度，不过目前这还只是推测。
 
 Another especially interesting possibility is that because Rubin’s 288 GB HBM RAM is still a bottleneck for large AI models, NVIDIA might incorporate some second-tier memory for GPUs directly in the GPU module. For instance, they may place some LPDDR memory directly on the base of the GPU module to act as an even larger, but slower, memory pool for the GPU—separate from Vera’s CPU DDR memory.
 
@@ -776,7 +776,7 @@ If this happens, a single GPU module could have ~550 GB (288 GB HBM + 256 GB LPD
 
 Overall, the Vera Rubin and Vera Rubin Ultra racks deliver 5× the performance of a GB200/GB300 NVL72. They also run at 5× the power—nearly 600 kW per rack. The VR200/VR300 NVL system comes with a massive amount of total GPU HBM per rack across all of the Rubin GPUs (288 GB HBM per GPU) plus tens of TB of CPU memory. And NVLink 6 within the rack incurs less communication overhead than NVLink 5.
 
-总体来看，Vera Rubin 与 Vera Rubin Ultra 机架的性能达到 GB200/GB300 NVL72 的 5×，功耗也是其 5×，每机架接近 600 kW。VR200/VR300 NVL 系统机架内所有 Rubin GPU 的 HBM 总容量非常庞大（每 GPU 288 GB HBM），外加数十 TB 的 CPU 内存。机架内 NVLink 6 的通信开销也比 NVLink 5 更低。
+总体来看，按 NVIDIA 公布的路线图，Vera Rubin NVL144 机架的 FP4 推理性能约为 GB300 NVL72 的 3.3 倍，Rubin Ultra NVL576 机架约为 14 倍，后者单机架功耗据报道接近 600 kW。VR200/VR300 NVL 系统机架内所有 Rubin GPU 的 HBM 总容量非常庞大（每 GPU 288 GB HBM），外加数十 TB 的 CPU 内存。机架内 NVLink 6 的通信开销也比 NVLink 5 更低。
 
 ### Rubin Ultra and Vera Rubin Ultra (2027)
 
@@ -784,15 +784,15 @@ Overall, the Vera Rubin and Vera Rubin Ultra racks deliver 5× the performance o
 
 Following the pattern, an “Ultra” version of Rubin (R300) and Vera Rubin arrives a year after the original release. One report suggests that NVIDIA might move to a four-die GPU module by then. This would combine two dual-die Rubin packages and put them together to yield a quad-die Rubin GPU. This R300 Rubin Ultra GPU module has four GPU dies on one package and 16 HBM stacks totaling 1 TB of HBM memory on a single R300 GPU module. The four dies together double the cores of the dual-die B300 module.
 
-按照惯例，Rubin（R300）与 Vera Rubin 的“Ultra”版本会在原版发布一年后到来。有报道称，NVIDIA 届时可能转向四裸片 GPU 模块。这会把两个双裸片 Rubin 封装组合在一起，得到一颗四裸片的 Rubin GPU。这款 R300 Rubin Ultra GPU 模块在单个封装上有四颗 GPU 裸片和 16 个 HBM 堆栈，单个 R300 GPU 模块的 HBM 内存合计达 1 TB。四颗裸片合在一起，核心数量是双裸片 B300 模块的两倍。
+按照惯例，Rubin 与 Vera Rubin 的“Ultra”版本（Rubin Ultra，即 R300）会在原版发布一年后到来。按 NVIDIA 公布的路线图，Rubin Ultra 将转向四裸片 GPU：把两个双裸片 Rubin 组合进同一封装，得到一颗四裸片的 Rubin GPU。这款 R300 Rubin Ultra GPU 在单个封装上有四颗 GPU 裸片和 16 个 HBM 堆栈，HBM 内存合计约 1 TB。四颗裸片合在一起，计算裸片数量是双裸片 Rubin GPU 的两倍。
 
 In particular, the Vera Rubin NVL144 system has 144 of those dies across the rack. This is 36 superchip modules of four dies each. There is also a Vera Rubin NVL576 configuration that will have 4× the GPU count with multidie packages in the complete system.
 
-具体而言，Vera Rubin NVL144 系统整个机架共有 144 颗这样的裸片，即 36 个超级芯片模块、每个 4 颗裸片。此外还有一种 Vera Rubin NVL576 配置，在整套系统中采用多裸片封装，GPU 数量达到前者的 4×。
+具体而言，Vera Rubin NVL144 系统整个机架共有 144 颗 GPU 裸片，即 36 个超级芯片模块、每个 4 颗裸片（两块双裸片 Rubin GPU）。NVIDIA 后来改按 GPU 封装计数，把它更名为 Vera Rubin NVL72。此外还有 Rubin Ultra NVL576 配置，由 144 颗四裸片 GPU 组成，整套系统的 GPU 裸片数是前者的 4×。
 
 By 2027, each rack could be pushing 3–4 exaFLOPS of compute performance and a combined 165 TB of GPU HBM RAM (288 GB HBM per Rubin GPU × 576 GPUs). While these numbers are still a bit speculative, the trajectory toward ultrascale AI systems with a massive number of exaFLOPS for compute and terabytes for GPU HBM RAM is clear.
 
-到 2027 年，每机架的算力可能达到 3–4 exaFLOPS，GPU HBM 内存合计达 165 TB（每 Rubin GPU 288 GB HBM × 576 GPU）。虽然这些数字仍有一定推测成分，但走向超大规模 AI 系统的趋势已很明确：算力以海量 exaFLOPS 计，GPU HBM 内存以 TB 计。
+按路线图，2026 年的 Vera Rubin NVL144 机架 FP4 推理算力约为 3.6 exaFLOPS；到 2027 年，Rubin Ultra NVL576 机架约为 15 exaFLOPS，GPU HBM 合计约 144 TB（144 颗 Rubin Ultra GPU × 每颗约 1 TB HBM）。虽然这些数字仍有一定推测成分，但走向超大规模 AI 系统的趋势已很明确：算力以海量 exaFLOPS 计，GPU HBM 内存以 TB 计。
 
 ### Feynman GPU (2028) and Doubling Something Every Year
 
@@ -804,11 +804,11 @@ NVIDIA 将 Rubin 之后的一代代号定为 Feynman，计划于 2028 年发布�
 
 By 2028, it’s expected that inference demands will surely dominate AI workloads—especially as reasoning continues to evolve in AI models. Reasoning requires hundreds or thousands of times more inference-time computation than previous, nonreasoning models. As such, chip designs will likely optimize for inference efficiency at scale, which might include more novel precisions, more on-chip memory, and on-package optical links to improve NVLink’s throughput even further.
 
-预计到 2028 年，推理需求必将主导 AI 工作负载，尤其是随着 AI 模型中推理能力（reasoning）的持续演进。推理型模型所需的推理时计算量是以往非推理型模型的数百倍甚至数千倍。因此，芯片设计很可能会针对大规模推理效率进行优化，这可能包括更多新型精度、更多片上内存，以及封装内光学链路，以进一步提升 NVLink 的吞吐量。
+预计到 2028 年，推理需求必将主导 AI 工作负载，尤其是随着 AI 模型中推理能力（reasoning）的持续演进。据 NVIDIA 等厂商估计，推理型模型所需的推理时计算量可达以往非推理型模型的数百倍甚至数千倍。因此，芯片设计很可能会针对大规模推理效率进行优化，这可能包括更多新型精度、更多片上内存，以及封装内光学链路，以进一步提升 NVLink 的吞吐量。
 
 NVIDIA seems to be doubling something every generation, every year if possible. One year they double memory, another year they double the number of dies, another year they double interconnect bandwidth, and so on. Over a few years, the compound effect of this doubling is huge. NVIDIA’s aggressive trajectory can be seen in how each generation doubles something significant. For instance, Blackwell introduced dual GPU dies (two dies per module instead of one), NVLink bidirectional bandwidth per link doubled from ~900 GB/s to ~1.8 TB/s, and per-GPU memory increases from 180 GB in Blackwell to ~288 GB in the Blackwell Ultra generation. Rubin and Feynman further increase compute, memory, and bandwidth.
 
-NVIDIA 似乎每一代、乃至每一年（只要可能）都要把某项指标翻一番。这一年内存翻倍，下一年裸片数量翻倍，再下一年互连带宽翻倍，如此往复。几年下来，这种翻倍的复合效应极为惊人。从每一代都把某项关键指标翻一番，就能看出 NVIDIA 激进的发展轨迹。例如，Blackwell 引入了双 GPU 裸片（每模块两颗裸片而非一颗），NVLink 每条链路的双向带宽从约 900 GB/s 翻倍到约 1.8 TB/s，每 GPU 内存也从 Blackwell 的 180 GB 增加到 Blackwell Ultra 一代的约 288 GB。Rubin 和 Feynman 则进一步提升算力、内存和带宽。
+NVIDIA 似乎每一代、乃至每一年（只要可能）都要把某项指标翻一番。这一年内存翻倍，下一年裸片数量翻倍，再下一年互连带宽翻倍，如此往复。几年下来，这种翻倍的复合效应极为惊人。从每一代都把某项关键指标翻一番，就能看出 NVIDIA 激进的发展轨迹。例如，Blackwell 引入了双 GPU 裸片（每模块两颗裸片而非一颗），每块 GPU 的 NVLink 双向带宽从约 900 GB/s 翻倍到约 1.8 TB/s，每 GPU 内存也从 Blackwell 的 180 GB 增加到 Blackwell Ultra 一代的约 288 GB。Rubin 和 Feynman 则进一步提升算力、内存和带宽。
 
 NVIDIA repeatedly talks about AI factories where the racks are the production lines for AI models. NVIDIA envisions offering a rack as a service through its partners so companies can rent a slice of a supercomputer rather than building everything themselves. This trend will likely continue as the cutting-edge hardware will be delivered as integrated pods that you can deploy. And each generation allows you to swap in new pods to double your capacity, increase your performance, and reduce your cost.
 
@@ -842,9 +842,9 @@ The following innovations collectively enable NVIDIA’s hardware to handle ultr
 
 - **Future-proof roadmap.** NVIDIA’s development roadmap (including Blackwell Ultra, Vera Rubin, Vera Rubin Ultra, and Feynman) promises continual doubling of key parameters like compute throughput and memory bandwidth. This trajectory is designed to support ever-larger AI models and more complex workloads in the future.
 
-- **集成式超级芯片架构。** NVIDIA 将基于 ARM 的 CPU（Grace）与 GPU（Hopper/Blackwell）融合成单颗超级芯片，形成统一的内存空间。这种设计不再需要在 CPU 与 GPU 之间手动搬运数据，简化了数据管理。
+- **集成式超级芯片架构。** NVIDIA 将基于 ARM 的 CPU（Grace）与 GPU（Hopper/Blackwell）融合成单颗超级芯片，形成统一的内存空间。这种设计减少了在 CPU 与 GPU 之间手动搬运数据的需要，简化了数据管理；不过要获得最佳性能，仍应显式管理数据的放置。
 
-- **统一内存架构。** 统一内存架构与一致性互连降低了编程复杂度。开发者编写代码时不必操心显式的数据搬运，开发速度更快，也能更专注于改进 AI 算法。
+- **统一内存架构。** 统一内存架构与一致性互连降低了编程复杂度。开发者不必先处理显式的数据搬运就能写出正确的代码，开发速度更快，也能更专注于改进 AI 算法。
 
 - **超高速互连。** 借助 NVLink（包括 NVLink-C2C 与 NVLink 5）和 NVSwitch，该系统实现了极高的机架内带宽和极低的延迟。GPU 之间的通信几乎就像在同一颗大型处理器内部进行，这对扩展 AI 训练与推理至关重要。
 
@@ -854,7 +854,7 @@ The following innovations collectively enable NVIDIA’s hardware to handle ultr
 
 - **显著的性能与效率提升。** 与 Hopper H100 等前几代相比，Blackwell GPU 在算力和内存带宽上带来大约 2–2.5× 的提升。训练和推理速度因此大幅提升（在某些使用 Blackwell FP4 Tensor Core 与 Transformer 引擎的场景中，推理速度最高可提升 30×），同时还可能通过减少 GPU 数量来节省成本。
 
-- **现代软件栈支持。** NVIDIA 的软件与框架持续演进，以充分利用其最新硬件并支持最新的协同设计系统优化。这包括统一内存管理和原生的 FP8/FP4 精度支持。因此，工程师只需极少的代码改动即可发挥系统的全部性能。
+- **现代软件栈支持。** NVIDIA 的软件与框架持续演进，以充分利用其最新硬件并支持最新的协同设计系统优化。这包括统一内存管理和原生的 FP8/FP4 精度支持。因此，工程师往往只需较少的代码改动，就能获得系统的大部分性能。
 
 - **面向未来的路线图。** NVIDIA 的开发路线图（包括 Blackwell Ultra、Vera Rubin、Vera Rubin Ultra 和 Feynman）承诺持续将算力吞吐量和内存带宽等关键参数翻番。这一发展轨迹旨在支撑未来越来越大的 AI 模型和越来越复杂的工作负载。
 
@@ -868,7 +868,7 @@ NVIDIA NVL72 系统凭借 Grace Blackwell 超级芯片、NVLink 网络结构和�
 
 Dozens of GPUs are wired together with an ultrafast network so they behave like one colossal GPU with minimal communication delay. And the memory subsystem is expanded and accelerated to feed the voracious appetite of the GPU cores. Even the power delivery and thermal management are pushed to new heights to allow this density of computing.
 
-数十块 GPU 通过超高速网络连接在一起，使它们表现得如同一块巨型 GPU，通信延迟被降到最低。内存子系统也经过扩容和加速，以喂饱 GPU 核心贪婪的胃口。就连供电和热管理也被推向新的高度，以支撑如此密集的计算。
+数十块 GPU 通过超高速网络连接在一起，使它们表现得如同一块巨型 GPU，通信延迟被降到最低。内存子系统也经过扩容和加速，以满足 GPU 核心对数据的巨大需求。就连供电和热管理也被推向新的高度，以支撑如此密集的计算。
 
 The result is a single rack that delivers performance previously seen only in multirack supercomputers. NVIDIA took the entire computing stack—chips, boards, networking, cooling—and optimized it end to end to allow training and serving massive AI models at ultrascale.
 
@@ -892,7 +892,7 @@ In the next chapter, we will transition from hardware to software. We’ll explo
 
 The theme for this book is codesign. Just as the hardware was codesigned for AI, our software and methods must be codesigned to leverage the hardware. With a clear understanding of the hardware fundamentals now, we’re equipped to dive into software strategies to improve AI system performance. The era of AI supercomputing is here, and it’s going to be a thrilling ride utilizing it to its fullest.
 
-本书的主题是协同设计。正如硬件是为 AI 而协同设计的，我们的软件和方法也必须协同设计，以充分利用硬件。对硬件基础有了清晰的理解之后，我们就可以深入软件策略，提升 AI 系统的性能了。
+本书的主题是协同设计。正如硬件是为 AI 而协同设计的，我们的软件和方法也必须协同设计，以充分利用硬件。对硬件基础有了清晰的理解之后，我们就可以深入软件策略，提升 AI 系统的性能了。AI 超级计算的时代已经到来，把它的性能充分发挥出来，将是一段激动人心的旅程。
 
 Let’s dive in!
 
