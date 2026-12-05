@@ -44,7 +44,7 @@ Running a multi-petaFLOP GPU cluster involves more than just writing high-level 
 
 In addition, the NVIDIA GPU and CUDA ecosystem embraces Python libraries and allows you to create CUDA kernels in Python using frameworks like OpenAI’s Triton domain-specific language (DSL) and NVIDIA’s Warp framework—as well as NVIDIA’s CUDA Python, cuTile, and CUTLASS libraries.
 
-此外，NVIDIA GPU 与 CUDA 生态也支持 Python 库，你可以借助 OpenAI 的 Triton 领域特定语言（domain-specific language，DSL）、NVIDIA 的 Warp 框架，以及 NVIDIA 的 CUDA Python、cuTile 和 CUTLASS 库，用 Python 编写 CUDA 内核。
+此外，NVIDIA GPU 与 CUDA 生态也支持 Python 库，你可以借助 OpenAI 的 Triton 领域特定语言（domain-specific language，DSL）、NVIDIA 的 Warp 框架，以及 NVIDIA 的 CUDA Python、cuTile 和 CUTLASS 库，用 Python 编写 CUDA 核函数。
 
 ![Figure 3-1. Common set of frameworks, libraries, compilers, runtimes, and tools used to develop and productionize modern LLM workloads](../images/figure-3-1.png)
 
@@ -76,7 +76,7 @@ Tools such as `nvidia-smi` come with the driver and allow you to monitor tempera
 
 On top of the driver sits the CUDA Runtime and libraries called the CUDA Toolkit. The toolkit includes the CUDA compiler, `nvcc`, used to compile CUDA C++ kernels. When compiled, CUDA programs link against the CUDA runtime (`cudart`). The CUDA runtime communicates directly with the NVIDIA driver to launch work and allocate memory on the GPU.
 
-驱动之上是 CUDA 运行时，以及一组称为 CUDA 工具包（CUDA Toolkit）的库。工具包中包含用于编译 CUDA C++ 内核的 CUDA 编译器 `nvcc`。编译完成后，CUDA 程序会链接到 CUDA 运行时（`cudart`）。CUDA 运行时直接与 NVIDIA 驱动通信，在 GPU 上启动工作并分配内存。
+驱动之上是 CUDA 运行时，以及一组称为 CUDA 工具包（CUDA Toolkit）的库。工具包中包含用于编译 CUDA C++ 核函数的 CUDA 编译器 `nvcc`。编译完成后，CUDA 程序会链接到 CUDA 运行时（`cudart`）。CUDA 运行时直接与 NVIDIA 驱动通信，在 GPU 上启动工作并分配内存。
 
 Additionally, the CUDA Toolkit provides many optimized libraries: cuDNN for neural network primitives, cuBLAS for linear algebra, NCCL for multi-GPU communication, etc. As such, it’s critical to use the latest CUDA Toolkit version that supports your GPU’s compute capability (CC) since an up-to-date toolkit has the latest compiler optimizations and libraries specific to your GPU. We will cover the CUDA compiler and programming model—as well as CUDA (and PyTorch) optimizations—in more detail in the upcoming chapters.
 
@@ -88,7 +88,7 @@ Additionally, the CUDA Toolkit provides many optimized libraries: cuDNN for neur
 
 An important feature of NVIDIA’s GPU programming model is its compatibility across hardware generations. When you compile CUDA code, the resulting binary includes virtual, or intermediate, PTX code as well as physical device code (e.g., ARM, x86, GPU instructions), as shown in Figure 3-2.
 
-NVIDIA GPU 编程模型有一个重要特性：跨硬件世代的兼容性。编译 CUDA 代码时，生成的二进制文件既包含虚拟的（或称中间的）PTX 代码，也包含物理设备代码（例如 ARM、x86、GPU 指令），如图 3-2 所示。
+NVIDIA GPU 编程模型有一个重要特性：跨硬件世代的兼容性。编译 CUDA 代码时，生成的二进制文件既包含虚拟的（或称中间的）PTX 代码，也包含物理机器码（主机端的 ARM 或 x86 指令，以及设备端的 GPU 指令），如图 3-2 所示。
 
 ![Figure 3-2. Using `nvcc` to compile a CUDA program into PTX—and ultimately the low-level instructions for the GPU target device](../images/figure-3-2.png)
 
@@ -96,15 +96,15 @@ NVIDIA GPU 编程模型有一个重要特性：跨硬件世代的兼容性。编
 
 _Figure 3-2. Using `nvcc` to compile a CUDA program into PTX—and ultimately the low-level instructions for the GPU target device_
 
-_图 3-2. 使用 `nvcc` 将 CUDA 程序编译为 PTX——并最终编译为面向 GPU 目标设备的底层指令_
+_图 3-2. 使用 `nvcc` 将 CUDA 程序编译为 PTX，并最终编译为面向 GPU 目标设备的底层指令_
 
 This allows newer GPUs to just-in-time (JIT) compile the PTX so your program runs on future architectures—and allows newer GPUs to execute older binary code for prior architectures. This compatibility is achieved through NVIDIA’s fatbinary model, which contains PTX for future-proofing and CUBIN, or architecture-specific CUDA device code binaries, for known architectures.
 
-这样，较新的 GPU 可以即时（just-in-time，JIT）编译 PTX，让你的程序运行在未来的架构上，同时较新的 GPU 也能执行为先前架构生成的旧二进制代码。这种兼容性通过 NVIDIA 的 fatbinary 模型实现：其中既包含面向未来的 PTX，也包含面向已知架构的 CUBIN（即特定于架构的 CUDA 设备代码二进制）。
+这样，较新的 GPU 可以即时（just-in-time，JIT）编译 PTX，让你的程序运行在未来的架构上；同时，同一主架构内较新的 GPU（例如 sm_86 之于 sm_80）也能直接执行为较早架构生成的二进制代码。这种兼容性通过 NVIDIA 的 fatbinary 模型实现：其中既包含面向未来的 PTX，也包含面向已知架构的 CUBIN（即特定于架构的 CUDA 设备代码二进制）。
 
 CUBIN is the binary produced by `nvcc` using the `-cubin` option. It contains compiled GPU streaming assembler (SASS) instructions for a given NVIDIA architecture. It’s packaged into a fatbinary for loading by the CUDA driver at runtime. Unlike PTX, which is an intermediate, forward-compatible representation, CUBIN binary files allow direct execution on known GPU architectures. When included alongside PTX in a fatbinary, CUBIN supports both JIT-compiling PTX for future GPUs and running older CUBIN code on newer hardware.
 
-CUBIN 是 `nvcc` 使用 `-cubin` 选项生成的二进制文件。它包含针对某一给定 NVIDIA 架构编译好的 GPU 流式汇编（streaming assembler，SASS）指令，并被打包进 fatbinary，供 CUDA 驱动在运行时加载。PTX 是中间的、向前兼容的表示形式，CUBIN 二进制文件则可以在已知的 GPU 架构上直接执行。当 CUBIN 与 PTX 一同包含在 fatbinary 中时，既可以为未来的 GPU 即时编译 PTX，也可以在较新的硬件上运行较旧的 CUBIN 代码。
+CUBIN 是 `nvcc` 使用 `-cubin` 选项生成的二进制文件。它包含针对某一给定 NVIDIA 架构编译好的 GPU 流式汇编（streaming assembler，SASS）指令，并被打包进 fatbinary，供 CUDA 驱动在运行时加载。PTX 是中间的、向前兼容的表示形式，CUBIN 二进制文件则可以在已知的 GPU 架构上直接执行。当 CUBIN 与 PTX 一同包含在 fatbinary 中时，既可以为未来的 GPU 即时编译 PTX，也可以在同一主架构的较新硬件上直接运行已有的 CUBIN 代码。
 
 In short, CUDA provides forward compatibility when PTX is embedded because the driver can JIT-compile PTX for newer architectures at runtime. CUBIN objects are architecture-specific and are not forward-compatible to future GPU architectures, so you should include PTX or ship fat binaries (aka “fatbinaries” or just “fatbins”) that contain both SASS for the current architectures and PTX for forward compatibility.
 
@@ -116,15 +116,15 @@ In short, CUDA provides forward compatibility when PTX is embedded because the d
 
 While most CUDA toolkit libraries are C++, NVIDIA’s current Python-facing options include CUDA Python (e.g., low-level driver and runtime access); cuPyNumeric, CuTe DSL, cuTile, and CuPy for array programming; and NVIDIA Warp for authoring GPU kernels in Python. CUTLASS is a C++ templated library used under the hood by libraries such as cuBLAS rather than a Python library.
 
-尽管大多数 CUDA 工具包库都是 C++ 的，NVIDIA 目前面向 Python 的选项包括：CUDA Python（例如底层驱动与运行时访问）；用于数组编程的 cuPyNumeric、CuTe DSL、cuTile 和 CuPy；以及用于以 Python 编写 GPU 内核的 NVIDIA Warp。CUTLASS 是 C++ 模板库，被 cuBLAS 等库在底层使用，不是 Python 库。
+尽管大多数 CUDA 工具包库都是 C++ 的，NVIDIA 目前面向 Python 的选项包括：CUDA Python（例如底层驱动与运行时访问）；用于数组编程的 cuPyNumeric 和 CuPy；以及用于以 Python 编写 GPU 核函数的 CuTe DSL、cuTile 和 NVIDIA Warp。CUTLASS 本身是 C++ 模板库（CUTLASS 4 起提供了基于 Python 的 CuTe DSL），被 PyTorch 等框架和许多库在底层使用。
 
 While most of the CUDA Toolkit libraries are C++ based, more and more Python-based libraries are emerging from NVIDIA that are prefixed with “Cu” and built upon the C++ toolkit. For instance, cuTile and cuPyNumeric are Python libraries launched in early 2025. They are targeted at lowering the barrier to entry for Python developers to build applications for NVIDIA GPUs using CUDA.
 
-虽然大多数 CUDA 工具包库都基于 C++，但 NVIDIA 正推出越来越多基于 Python 的库，它们以 “Cu” 为前缀，构建在 C++ 工具包之上。例如，cuTile 与 cuPyNumeric 是 2025 年初推出的 Python 库，旨在降低 Python 开发者使用 CUDA 为 NVIDIA GPU 构建应用的门槛。
+虽然大多数 CUDA 工具包库都基于 C++，但 NVIDIA 正推出越来越多基于 Python 的库，它们以 “Cu” 为前缀，构建在 C++ 工具包之上。例如，cuPyNumeric 于 2025 年初推出，cuTile 则于 2025 年公布、随 CUDA 13.1 正式发布，二者都旨在降低 Python 开发者使用 CUDA 为 NVIDIA GPU 构建应用的门槛。
 
 cuTile is a Python library designed to simplify working with large matrices on GPUs by breaking them into smaller, more manageable submatrices called tiles. It provides a high-level, tile-based abstraction that makes it easier to perform block-wise computations, optimize memory access patterns, and efficiently schedule GPU kernels.
 
-cuTile 是一个 Python 库，它把大矩阵拆分为更小、更易管理的子矩阵（称为 tile），以简化在 GPU 上处理大矩阵的工作。它提供高层的、基于 tile 的抽象，让分块计算、内存访问模式优化和 GPU 内核的高效调度变得更容易。
+cuTile 是一种基于 tile 的 GPU 核函数编程模型，cuTile Python 是它的 Python 接口。开发者以 tile（数组中较小、易于管理的子块）为单位描述计算，而不必逐个线程编写代码，编译器负责把计算映射到线程、共享内存和 Tensor Core 上。这种高层抽象让分块计算、内存访问模式优化和 GPU 核函数的编写都变得更容易。
 
 By dividing a large matrix into tiles, cuTile helps developers take full advantage of the GPU’s parallelism without needing to manage low-level details manually. This approach can lead to improved cache usage and overall better performance in applications that require intensive matrix computations.
 
@@ -140,7 +140,7 @@ cuPyNumeric 把工作卸载到 GPU，加速了计算，也提升了处理海量�
 
 Another notable Python-based programming model is OpenAI’s open source Triton language and compiler. Triton is a Python DSL that allows writing custom GPU kernels in Python. While not an NVIDIA library, Triton complements CUDA by allowing developers to write high-performance kernels directly in Python.
 
-另一个值得注意的基于 Python 的编程模型是 OpenAI 的开源 Triton 语言与编译器。Triton 是一种 Python DSL，允许用 Python 编写自定义 GPU 内核。它虽然不是 NVIDIA 的库，却让开发者可以直接用 Python 编写高性能内核，对 CUDA 形成了补充。
+另一个值得注意的基于 Python 的编程模型是 OpenAI 的开源 Triton 语言与编译器。Triton 是一种 Python DSL，允许用 Python 编写自定义 GPU 核函数。它虽然不是 NVIDIA 的库，却让开发者可以直接用 Python 编写高性能核函数，对 CUDA 形成了补充。
 
 We cover Triton and various Triton-based optimizations in a later chapter, but just know that Triton reduces the need for handwritten CUDA C++ in many cases. And it’s integrated into PyTorch’s compiler backend to automatically optimize and fuse GPU operations for better performance. Let’s now turn the discussion to PyTorch.
 
@@ -156,7 +156,7 @@ Some popular Python-based frameworks built on CUDA are PyTorch, TensorFlow, JAX,
 
 The PyTorch compiler stack consists of TorchDynamo, AOT Autograd, and a backend like TorchInductor or Accelerated Linear Algebra (XLA), which automatically capture and optimize your models. TorchInductor is the most common backend, and it uses OpenAI’s Triton under the hood. Triton fuses kernels and performs kernel autotuning for your specific GPU and system environment, as we’ll cover in Chapter 14.
 
-PyTorch 编译器栈由 TorchDynamo、AOT Autograd，以及 TorchInductor 或加速线性代数（Accelerated Linear Algebra，XLA）等后端组成，它们能自动捕获并优化你的模型。TorchInductor 是最常用的后端，底层使用 OpenAI 的 Triton。第 14 章会介绍，Triton 会融合内核，并针对你特定的 GPU 与系统环境自动调优内核。
+PyTorch 编译器栈由 TorchDynamo、AOT Autograd，以及 TorchInductor 或加速线性代数（Accelerated Linear Algebra，XLA）等后端组成，它们能自动捕获并优化你的模型。TorchInductor 是最常用的后端，在 GPU 上底层使用 OpenAI 的 Triton。第 14 章会介绍，TorchInductor 会融合算子、生成 Triton 核函数，并针对你特定的 GPU 与系统环境自动调优这些核函数。
 
 When you perform operations on PyTorch tensors using GPUs, they are moved from the CPU to the GPU in what appears to be a single Python call. However, this single call is actually translated into a series of calls to the CUDA runtime utilizing various CUDA libraries, as shown in Figure 3-3.
 
@@ -176,7 +176,7 @@ When you perform matrix multiplications, for example, PyTorch delegates these ta
 
 In short, PyTorch abstracts away the complexity of direct CUDA programming, allowing you to write intuitive Python code that ultimately calls highly optimized CUDA routines, delivering both ease of development and high performance. We will discuss CUDA programming and optimizations in Chapters 4 and 5—as well as PyTorch optimizations in Chapter 9.
 
-简而言之，PyTorch 抽象掉了直接编写 CUDA 程序的复杂性，你可以写直观的 Python 代码，这些代码最终会调用高度优化的 CUDA 例程，从而兼得开发的便捷与高性能。第 4、5 章会讨论 CUDA 编程与优化，第 9 章会讨论 PyTorch 优化。
+简而言之，PyTorch 抽象掉了直接编写 CUDA 程序的复杂性，你可以写直观的 Python 代码，这些代码最终会调用高度优化的 CUDA 例程，从而兼得开发的便捷与高性能。第 6–12 章会讨论 CUDA 编程与优化，第 13、14 章会讨论 PyTorch 优化。
 
 All of these components—OS, GPU Driver, CUDA Toolkit, CUDA libraries, and PyTorch—must work together to create the ideal GPU-based development environment. When a researcher submits a training job, the scheduler reserves nodes, the OS provides the GPU devices and memory allocations using the NVIDIA driver, and the container provides the correct software environment (including the optimized, hardware-aware CUDA libraries). The user code (e.g., PyTorch, TensorFlow, JAX) uses these CUDA libraries, which ultimately communicate with the driver and hardware.
 
@@ -196,7 +196,7 @@ A well-tuned system ensures that models split across dozens of GPUs are not bott
 
 One of the most common reasons that GPUs don’t reach full utilization is that the CPU isn’t keeping them fed with useful work. In a typical training loop, the CPU is responsible for preparing the next batch of data, including loading the data from disk, tokenizing the data, transforming it, etc. In addition, the CPU is responsible for dispatching GPU kernels and coordinating between threads and processes.
 
-GPU 利用率上不去，最常见的原因之一是 CPU 未能持续为其供给有效的工作。在典型的训练循环中，CPU 负责准备下一批数据，包括从磁盘加载数据、分词、变换等。此外，CPU 还负责派发 GPU 内核，并协调线程与进程。
+GPU 利用率上不去，最常见的原因之一是 CPU 未能持续为其供给有效的工作。在典型的训练循环中，CPU 负责准备下一批数据，包括从磁盘加载数据、分词、变换等。此外，CPU 还负责派发 GPU 核函数，并协调线程与进程。
 
 If these host-side tasks are slow—or if the OS schedules them poorly—the expensive GPU can find itself idle, twiddling its transistors and waiting for the next task or batch of data. To avoid this, we need to optimize how the CPU and OS handle GPU workloads.
 
@@ -204,7 +204,7 @@ If these host-side tasks are slow—or if the OS schedules them poorly—the exp
 
 These optimizations include setting the CPU affinity to avoid cross-NUMA-node traffic so the right cores handle the right data, using memory-allocation strategies to avoid NUMA penalties and applying OS-level changes to eliminate unnecessary latency. This way, the GPU is never starved for data. Part of this involves isolating background daemons and OS tasks on their own cores—and away from the cores that feed the GPUs, which we’ll discuss next.
 
-这些优化包括：设置 CPU 亲和性以避免跨 NUMA 节点的流量，让合适的核心处理合适的数据；采用相应的内存分配策略以规避 NUMA 惩罚；以及应用 OS 层的改动以消除不必要的延迟。这样 GPU 就不会因缺数据而“挨饿”。其中一部分工作，是把后台守护进程与 OS 任务隔离到它们自己的核心上，远离那些为 GPU 供给数据的核心，下面会讨论这一点。
+这些优化包括：设置 CPU 亲和性以避免跨 NUMA 节点的流量，让合适的核心处理合适的数据；采用相应的内存分配策略以规避 NUMA 惩罚；以及应用 OS 层的改动以消除不必要的延迟。这样 GPU 就不会因等待数据而空转。其中一部分工作，是把后台守护进程与 OS 任务隔离到它们自己的核心上，远离那些为 GPU 供给数据的核心，下面会讨论这一点。
 
 ### NUMA Awareness and CPU Pinning
 
@@ -670,7 +670,7 @@ We then compute the CPU list for that node from `/sys/devices/system/node/` `nod
 
 Because some launchers, container runtimes, or kernels do not reliably propagate NUMA policy to children, we explicitly reapply and verify the binding in every forked worker. It’s not safe to rely on inheritance alone.
 
-某些启动器、容器运行时或内核不能可靠地把 NUMA 策略传播给子进程，所以我们在每个 fork 出来的 worker 中显式地重新应用并验证绑定。只依赖继承并不安全。
+某些启动器、容器运行时或库可能会重设子进程的 CPU 亲和性或 NUMA 策略，所以我们在每个 fork 出来的 worker 中显式地重新应用并验证绑定。只依赖继承并不安全。
 
 > Remember to set `pin_memory=True` and use `non_blocking=True` on H2D copies so
 
@@ -684,7 +684,7 @@ The result is that data preparation and batch loading happen entirely in local m
 
 By default, `numactl` applies its CPU and memory policy to a process and is documented to inherit that policy to all forked children. In practice, however, threads spawned by Python frameworks or exec’d subprocesses don’t always pick up the same settings on every kernel or Linux distribution. When using framework-managed worker processes, you should explicitly reassert the CPU and memory policy inside of each worker.
 
-默认情况下，`numactl` 会把 CPU 与内存策略应用到某个进程，并且据文档所述，该策略会被所有 fork 出来的子进程继承。然而在实践中，由 Python 框架派生的线程或 exec 出来的子进程，并不总能在每个内核或 Linux 发行版上采用相同的设置。使用由框架管理的 worker 进程时，应当在每个 worker 内部显式地重新设置 CPU 与内存策略。
+默认情况下，`numactl` 会把 CPU 与内存策略应用到某个进程，并且据文档所述，该策略会被所有 fork 出来的子进程继承，exec 新程序之后也会保留。然而在实践中，某些框架、启动器或库会主动重设 CPU 亲和性或内存策略，worker 进程不一定保持原来的设置。使用由框架管理的 worker 进程时，应当在每个 worker 内部显式地重新设置 CPU 与内存策略。
 
 > With a superchip architecture like Grace Blackwell (and Vera Rubin), the CPU and GPU are coherent using NVLink-C2C. However, Linux still models CPU DRAM and GPU HBM as separate pools. Binding CPU threads to the local CPU NUMA node still remains beneficial for locality.
 
@@ -696,7 +696,7 @@ In practice, pinning can eliminate unpredictable CPU scheduling behavior. It ens
 
 Many high-performance AI systems evaluate CPU simultaneous multithreading (SMT), or hyperthreading as it’s often called—and sometimes disable it for more predictable per-core performance, but the benefit is workload-dependent. These systems may also reserve a handful of cores exclusively for OS background tasks by setting the `isolcpus` kernel parameter to isolate them from the general scheduler. You can also use Kubernetes CPU isolation for system daemons. This ensures that the remaining cores are dedicated entirely to training and inference threads and doing useful work.
 
-许多高性能 AI 系统会评估 CPU 同步多线程（simultaneous multithreading，SMT，也常被称为超线程 / hyperthreading），有时为了获得更可预测的单核性能而将其禁用，但收益取决于具体工作负载。这些系统还可能通过设置 `isolcpus` 内核参数，把少数几个核心从通用调度器中隔离出来，专门留给 OS 后台任务。你也可以使用 Kubernetes 的 CPU 隔离来处理系统守护进程。这样，其余核心就能完全专用于训练与推理线程，做真正有用的工作。
+许多高性能 AI 系统会评估 CPU 同步多线程（simultaneous multithreading，SMT，也常被称为超线程 / hyperthreading），有时为了获得更可预测的单核性能而将其禁用，但收益取决于具体工作负载。这些系统还可能通过设置 `isolcpus` 内核参数，把一部分核心从通用调度器中隔离出来，只运行显式绑定到这些核心上的训练与推理关键线程，OS 后台任务则留在其余少数核心上。你也可以使用 Kubernetes 的 CPU 隔离，为系统守护进程预留专门的核心。这样，承担训练与推理的核心就不会被后台任务打扰，可以专心做有用的工作。
 
 It’s important to note that for integrated CPU-GPU superchips like NVIDIA’s Grace Blackwell, many of the traditional concerns about CPU-to-GPU data transfer are alleviated because the CPU and GPU expose a coherent shared virtual address space over NVLink-C2C, while CPU DRAM and GPU HBM remain distinct memory pools. This means that issues like cross-NUMA delays are minimized, and the data can flow more directly between the CPU and GPU.
 
@@ -732,7 +732,7 @@ numactl --cpunodebind=1 --membind=1 python train.py --gpu 5 &
 
 It’s important to note that when you launch a process under `numactl`, both its CPU (`--cpunodebind`) and memory policies (`--membind`) are applied to that process and inherited by all of its child processes. As such, any worker subprocesses forked by your training script will automatically use the same NUMA memory binding. However, they must be created using a fork-based model. If you switch to a spawn start method, or otherwise `exec` a new program, those child processes do not inherit the parent’s memory policy.
 
-需要重点指出的是，在 `numactl` 下启动一个进程时，它的 CPU 策略（`--cpunodebind`）和内存策略（`--membind`）都会应用于该进程，并被其所有子进程继承。因此，训练脚本 fork 出来的任何工作子进程都会自动使用相同的 NUMA 内存绑定。但前提是它们以基于 fork 的模型创建。如果改用 spawn 启动方式，或者以其他方式 `exec` 一个新程序，这些子进程就不会继承父进程的内存策略。
+需要重点指出的是，在 `numactl` 下启动一个进程时，它的 CPU 策略（`--cpunodebind`）和内存策略（`--membind`）都会应用于该进程，并被其所有子进程继承。按照 Linux 的语义，CPU 亲和性和内存策略在 fork 时会被子进程继承，在 `exec` 新程序之后也会保留，所以无论 worker 子进程以 fork 还是 spawn 方式创建，默认都会使用相同的 NUMA 绑定。真正会破坏绑定的，是那些主动重设 CPU 亲和性或内存策略的启动器、运行时或库，这也是前面的脚本要在每个 worker 中重新应用并验证绑定的原因。
 
 In addition, pinned memory, also called page-locked memory, is essential for efficient and direct GPU access. When memory is pinned, the OS won’t swap or move it. This leads to faster direct memory access (DMA) transfers. Copying data from pinned host memory to GPU can be 2–3× faster than from regular pageable memory since the GPU or NIC can perform DMA directly.
 
@@ -744,7 +744,7 @@ In addition, pinned memory, also called page-locked memory, is essential for eff
 
 In fact, this is the basis of NVIDIA’s GPUDirect technologies such as GPUDirect RDMA, which allows NICs like InfiniBand to directly exchange data with GPU memory. Similarly, GPUDirect Storage (GDS) allows NVMe drives to stream data into GPU memory without extra CPU overhead.
 
-事实上，这正是 NVIDIA GPUDirect 技术（如 GPUDirect RDMA）的基础，它让 InfiniBand 等 NIC 能够与 GPU 内存直接交换数据。类似地，GPUDirect Storage（GDS）让 NVMe 驱动器无需额外的 CPU 开销，就能把数据流式传输进 GPU 内存。
+事实上，GPUDirect 系列技术沿用了同样的思路：让设备直接对内存做 DMA。GPUDirect RDMA 让 InfiniBand 等 NIC 能够与 GPU 内存直接交换数据；类似地，GPUDirect Storage（GDS）让 NVMe 驱动器无需经过主机内存中转、也无需额外的 CPU 开销，就能把数据流式传输进 GPU 内存。
 
 Deep learning frameworks provide options to use pinned memory for data loaders. For example, PyTorch’s `DataLoader` has a flag `pin_memory=True`, which, when true, means the batches loaded will be placed in pinned RAM, as shown in Figure 3-5.
 
@@ -760,7 +760,7 @@ _图 3-5. 固定内存（又称页锁定或不可分页内存）是一种无法�
 
 Memory pinning speeds up the `tensor.to(device)` operations because the CUDA driver doesn’t have to pin pages on the fly. It’s especially beneficial when you are using large batch sizes or reading a lot of data in each iteration. Many practitioners have noticed that just turning on `pin_memory=True` in PyTorch can improve performance up to 10%–20% by reducing data transfer bottlenecks and increasing host-to-device transfer throughput.
 
-内存固定可以加速 `tensor.to(device)` 操作，因为 CUDA 驱动无需在传输时临时固定页面。批大小较大或每次迭代读取大量数据时，它尤其有益。许多从业者发现，仅仅在 PyTorch 中打开 `pin_memory=True`，就能缓解数据传输瓶颈、提高主机到设备的传输吞吐量，把性能提升多达 10%–20%。
+内存固定可以加速 `tensor.to(device)` 操作：对于可分页内存，CUDA 驱动必须先把数据拷贝到内部的固定暂存缓冲区，再做 DMA 传输，固定内存则省掉了这一步。批大小较大或每次迭代读取大量数据时，它尤其有益。许多从业者发现，仅仅在 PyTorch 中打开 `pin_memory=True`，就能缓解数据传输瓶颈、提高主机到设备的传输吞吐量，把性能提升多达 10%–20%。
 
 In short, you should make sure that your data loader uses pinned memory (e.g., `pin_memory=True` in PyTorch `DataLoader`) and that GPUDirect RDMA and GDS are enabled for supported hardware. This will reduce data transfer latency.
 
@@ -806,7 +806,7 @@ Hugepages typically produce modest gains—often on the order of ~3%–5% throug
 
 It’s important to note that THP’s background compaction can introduce unpredictable pauses that are disastrous for latency-sensitive LLM inference workloads. Linux is configured by default to use THP to automatically allocate 2 MB pages whenever possible. This is often sufficient, but it’s worth testing for your workload.
 
-需要重点指出的是，THP 的后台压缩可能引入不可预测的停顿，这对延迟敏感的 LLM 推理工作负载是灾难性的。Linux 默认使用 THP，只要有可能就自动分配 2 MB 页面。这通常已经足够，但仍值得针对你的工作负载进行测试。
+需要重点指出的是，THP 的后台压缩可能引入不可预测的停顿，这对延迟敏感的 LLM 推理工作负载是灾难性的。许多 Linux 发行版默认启用 THP：例如 RHEL 默认为 always 模式，只要有可能就自动分配 2 MB 页面；Ubuntu 等则默认为 madvise 模式，只对显式请求的内存区域使用大页。这通常已经足够，但仍值得针对你的工作负载进行测试。
 
 You can disable THP, but you will need to manually allocate and control hugepages. This will incur extra complexity, but it might be needed for low-latency workloads like inference. With THP disabled, your system will avoid stalls caused by kernel-driven defragmentations.
 
@@ -866,7 +866,7 @@ It goes without saying, but you should always try to avoid memory swapping. If a
 
 We recommend setting `vm.swappiness=0`, which tells Linux to avoid swapping except under extreme memory pressure. It effectively isolates your training job’s memory with cgroup limits to prevent any swapping.
 
-我们建议设置 `vm.swappiness=0`，它告诉 Linux 除非在极端内存压力下，否则避免交换。它实际上是通过 cgroup 限制来隔离训练作业的内存，防止任何交换。
+我们建议设置 `vm.swappiness=0`，它告诉 Linux 除非在极端内存压力下，否则避免交换。如果需要更强的保证，还可以用 cgroup 的内存控制（例如在 cgroup v2 中把作业的 swap 上限设为 0）隔离训练作业的内存，防止任何交换。
 
 > You should use cgroups v2 through Docker or Kubernetes to pin memory and CPUs to the AI process. This will enforce NUMA affinity and no-swap policies in containerized environments.
 
@@ -878,7 +878,7 @@ You can also use `sudo swapoff -a` to temporarily disable all swap devices and f
 
 Another related setting is `ulimit -l`, as mentioned earlier for pinned memory. If you want to prevent memory from swapping, you should set that limit high or you may experience excessive memory swapping. Again, typically one sets this limit to unlimited for large AI workloads that utilize a lot of memory.
 
-另一个相关设置是 `ulimit -l`，前面讲固定内存时提到过。如果想防止内存被交换，就应把该上限设得高一些，否则可能遭遇过度的内存交换。同样，对于占用大量内存的大型 AI 工作负载，通常会把该上限设为无限制。
+另一个相关设置是 `ulimit -l`，前面讲固定内存时提到过。固定（锁定）的内存不会被换出；如果该上限太低，固定内存的尝试就会失败，这些缓冲区只能留在可分页内存中，仍可能被换出。同样，对于占用大量内存的大型 AI 工作负载，通常会把该上限设为无限制。
 
 ### Filesystem Caching and Write-Back
 
@@ -898,7 +898,7 @@ Another option is to perform checkpointing in a separate thread. A more recent o
 
 In latency-sensitive training workflows, it’s best to bypass the page cache entirely. For example, open checkpoint files with `O_DIRECT` or use Linux’s `io_uring` for asynchronous I/O to avoid page-cache stalls. After writing each checkpoint, call `posix_fadvise` `(fd, 0, 0, POSIX_FADV_DONTNEED)` to immediately drop those pages from cache and prevent memory pressure on subsequent iterations.
 
-在延迟敏感的训练工作流中，最好完全绕过页缓存。例如，用 `O_DIRECT` 打开检查点文件，或使用 Linux 的 `io_uring` 进行异步 I/O，以避免页缓存停顿。每次写完检查点后，调用 `posix_fadvise` `(fd, 0, 0, POSIX_FADV_DONTNEED)`，立即把这些页面从缓存中丢弃，防止后续迭代出现内存压力。
+在延迟敏感的训练工作流中，最好完全绕过页缓存。例如，用 `O_DIRECT` 打开检查点文件，并可配合 Linux 的 `io_uring` 做异步 I/O，以避免页缓存停顿。如果使用的是普通的缓冲写入，每次写完检查点后可以先刷盘（fsync），再调用 `posix_fadvise` `(fd, 0, 0, POSIX_FADV_DONTNEED)`，立即把这些页面从缓存中丢弃，防止后续迭代出现内存压力。
 
 ### CPU Frequency and C-states
 
@@ -932,7 +932,7 @@ Essentially, we can trade a bit of extra power draw for more responsive CPU beha
 
 If the CPU enters a deeper sleep state, it might take a few microseconds to wake up. While this is not a long time, many microseconds can add up and can cause GPU bubbles if not managed properly. Bubbles are periods of time when the GPU is waiting for the CPU to resume data processing. By keeping the CPU ready, we reduce such hiccups. Many BIOSes for servers have a setting to disable C-states—or at least limit them.
 
-CPU 进入较深的睡眠状态后，可能需要几微秒才能唤醒。这虽然不算长，但许多个微秒累加起来，管理不当就可能造成 GPU 气泡（bubble），即 GPU 等待 CPU 恢复数据处理的时间段。让 CPU 保持就绪，可以减少此类卡顿。许多服务器 BIOS 都有禁用 C-state 或至少限制它们的设置。
+CPU 进入较深的睡眠状态后，可能需要几十甚至上百微秒才能唤醒。这虽然不算长，但累加起来，管理不当就可能造成 GPU 气泡（bubble），即 GPU 等待 CPU 恢复数据处理的时间段。让 CPU 保持就绪，可以减少此类卡顿。许多服务器 BIOS 都有禁用 C-state 或至少限制它们的设置。
 
 > You should always turn off anything in your system that might introduce unpredictable latency, such as excess context switching, CPU frequency scaling, and memory-to-disk swapping. The result should be that your CPUs deliver data to the GPUs as fast as the GPUs can consume it, without the OS scheduling things on the wrong core or taking CPU cycles away at the wrong time.
 
@@ -1012,7 +1012,7 @@ GPU initialization overhead can negatively impact performance for workloads that
 
 Persistence mode is enabled by running the `nvidia-persistenced` daemon. This keeps the GPU driver loaded and the hardware in a ready state even when no application is active. This requests that the system not fully power down the GPU when idle, which prevents power gating. Persistence keeps the GPU awake so that the next job has zero startup delay. This is generally recommended for long-running and latency-sensitive workloads. You can enable the persistence daemon at boot time using the following command:
 
-持久化模式（persistence mode）通过运行 `nvidia-persistenced` 守护进程来启用。它让 GPU 驱动保持加载、硬件保持就绪，即便没有应用程序处于活动状态。它请求系统在 GPU 空闲时不要将其完全断电，从而防止电源门控（power gating）。持久化让 GPU 保持唤醒，下一个作业就没有启动延迟。对于长时间运行且延迟敏感的工作负载，通常推荐使用。你可以使用以下命令在启动时启用持久化守护进程：
+持久化模式（persistence mode）通过运行 `nvidia-persistenced` 守护进程来启用。它让 GPU 驱动保持加载、硬件保持就绪，即便没有应用程序处于活动状态。它请求系统在 GPU 空闲时不要将其完全断电，从而防止电源门控（power gating）。持久化让 GPU 保持唤醒，下一个作业就省去了驱动初始化的延迟（创建 CUDA 上下文本身仍需一些时间）。对于长时间运行且延迟敏感的工作负载，通常推荐使用。你可以使用以下命令在启动时启用持久化守护进程：
 
 ```
 systemctl enable nvidia-persistenced
@@ -1044,11 +1044,11 @@ The only downside of persistence is a slightly higher power draw when idle since
 
 Normally, when multiple processes share a single GPU, the GPU’s scheduler time-slices between them. For example, if two Python processes each have some kernels to run on the same GPU, the GPU might execute one process’s kernel, then the other process’s kernel, and so on. If those kernels are short and there’s an idle gap between them, the GPU can end up underutilized as it’s doing “ping-pong” context switches and not overlapping the work.
 
-通常，多个进程共享单块 GPU 时，GPU 的调度器会在它们之间进行时间分片。例如，两个 Python 进程各自都有一些内核（kernel）要在同一块 GPU 上运行，GPU 可能先执行一个进程的内核，再执行另一个进程的内核，如此往复。如果这些内核很短，且它们之间存在空闲间隙，GPU 就可能利用不足，因为它在做“乒乓式”的上下文切换，没有把工作重叠起来。
+通常，多个进程共享单块 GPU 时，GPU 的调度器会在它们之间进行时间分片。例如，两个 Python 进程各自都有一些核函数（kernel）要在同一块 GPU 上运行，GPU 可能先执行一个进程的核函数，再执行另一个进程的核函数，如此往复。如果这些核函数很短，且它们之间存在空闲间隙，GPU 就可能利用不足，因为它在做“乒乓式”的上下文切换，没有把工作重叠起来。
 
 NVIDIA’s MPS is a feature that creates a sort of umbrella under which multiple processes can run on the GPU concurrently and without strict time-slicing. With MPS, the GPU can execute kernels from different processes at the same time as long as the GPU resources (streaming multiprocessors [SMs], Tensor Cores, etc.) are available. MPS essentially merges the contexts of the processes into one scheduler context. This way, you don’t pay the full cost of switching and idling between independent processes.
 
-NVIDIA 的 MPS 像一把“伞”，让多个进程可以在 GPU 上并发运行，而无需严格的时间分片。有了 MPS，只要 GPU 资源（流式多处理器 [streaming multiprocessors，SM]、Tensor Core 等）可用，GPU 就能同时执行来自不同进程的内核。MPS 本质上把这些进程的上下文合并到一个调度器上下文中，这样就不必为在各个独立进程之间切换和空转付出全部代价。
+NVIDIA 的 MPS 像一把“伞”，让多个进程可以在 GPU 上并发运行，而无需严格的时间分片。有了 MPS，只要 GPU 资源（流式多处理器 [streaming multiprocessors，SM]、Tensor Core 等）可用，GPU 就能同时执行来自不同进程的核函数。MPS 本质上把这些进程的上下文合并到一个调度器上下文中，这样就不必为在各个独立进程之间切换和空转付出全部代价。
 
 When is MPS useful? For model training, if you normally run one process per GPU, you might not use MPS. But if you have scenarios like running many inference jobs on one big GPU, MPS is a game changer. Imagine you have a powerful GPU or GPU cluster, but your inference job—or set of multiple inference jobs—doesn’t fully use it.
 
@@ -1060,11 +1060,11 @@ For instance, consider running four separate inference jobs on one 40 GB GPU, ea
 
 If you enable MPS for these inference jobs, the GPUs can interleave their work so that while one job is waiting on memory, another job’s kernel might fill the GPU, etc. The result is higher overall GPU utilization. In practice, if two processes each use 40% of a GPU, with MPS you might see the GPU at 80%–90% utilization serving both.
 
-为这些推理作业启用 MPS 后，GPU 就能交错它们的工作：一个作业等待内存时，另一个作业的内核可能会填满 GPU，如此等等，整体 GPU 利用率因此更高。在实践中，如果两个进程各使用 GPU 的 40%，启用 MPS 后可能会看到 GPU 以 80%–90% 的利用率同时服务这两者。
+为这些推理作业启用 MPS 后，GPU 就能交错它们的工作：一个作业等待内存时，另一个作业的核函数可能会填满 GPU，如此等等，整体 GPU 利用率因此更高。在实践中，如果两个进程各使用 GPU 的 40%，启用 MPS 后可能会看到 GPU 以 80%–90% 的利用率同时服务这两者。
 
 For instance, two training processes that each would take one hour on their own—on the same GPU, running sequentially—can run together with MPS and finish in a bit over one hour total in parallel instead of two hours sequentially. For instance, two training processes that each would take one hour on their own—on the same GPU, running sequentially—can run together with MPS. In this case, they would finish in a bit more than one hour total in parallel instead of two hours sequentially. The speedup from MPS can approach a near-doubling when kernels and memory bandwidth from concurrent clients complement one another. To visualize, imagine Process A and Process B each launching kernels periodically without MPS. The GPU schedule might look like A-B-A-B with gaps in between while each one waits, as shown in Figure 3-6.
 
-再比如，两个训练进程各自单独运行都需要一小时，在同一块 GPU 上顺序运行需要两小时，而借助 MPS 可以一起运行，在略超过一小时的总时间内并行完成。当并发客户端的内核和内存带宽需求彼此互补时，MPS 带来的加速可以接近翻倍。为便于形象化理解，设想进程 A 和进程 B 在没有 MPS 的情况下各自周期性地启动内核，GPU 的调度可能是 A-B-A-B，其间夹着各自等待时的间隙，如图 3-6 所示。
+再比如，两个训练进程各自单独运行都需要一小时，在同一块 GPU 上顺序运行需要两小时，而借助 MPS 可以一起运行，在略超过一小时的总时间内并行完成。当并发客户端的核函数和内存带宽需求彼此互补时，MPS 带来的加速可以接近翻倍。为便于形象化理解，设想进程 A 和进程 B 在没有 MPS 的情况下各自周期性地启动核函数，GPU 的调度可能是 A-B-A-B，其间夹着各自等待时的间隙，如图 3-6 所示。
 
 ![Figure 3-6. GPU alternates between running Process A’s kernels and Process B’s kernels and creates idle gaps in which one process is waiting while the other is active](../images/figure-3-6.png)
 
@@ -1072,7 +1072,7 @@ For instance, two training processes that each would take one hour on their own�
 
 _Figure 3-6. GPU alternates between running Process A’s kernels and Process B’s kernels and creates idle gaps in which one process is waiting while the other is active_
 
-_图 3-6. GPU 在运行进程 A 的内核和进程 B 的内核之间来回交替，制造出空闲间隙——其间一个进程在等待，而另一个处于活动状态。_
+_图 3-6. GPU 在运行进程 A 的核函数和进程 B 的核函数之间来回交替，制造出空闲间隙：其间一个进程在等待，另一个处于活动状态。_
 
 With MPS, the schedule overlaps A and B so that whenever A isn’t using some parts of the GPU, B’s work can use them simultaneously, and vice versa. This overlapping eliminates idle gaps, as shown in Figure 3-7.
 
@@ -1100,7 +1100,7 @@ MPS 的另一项特性是可以为每个客户端设置活动线程百分比，�
 
 Note that MPS does not partition GPU memory, so all processes will share the full GPU memory space. MPS is mainly about compute sharing and scheduling. The issue is that one process could request a massive amount of GPU RAM, cause an OOM error on the GPU, and result in terminating all of the other processes running on the GPU. This is very disruptive. Also, if one program saturates the GPU 100% on its own, MPS won’t magically make it go faster, as you can’t exceed 100% utilization. It’s beneficial only when individual jobs leave some slack that others can fill.
 
-请注意，MPS 并不对 GPU 内存进行分区，所有进程共享完整的 GPU 内存空间。MPS 主要关乎计算共享与调度。问题在于，某个进程可能请求海量的 GPU RAM，在 GPU 上引发 OOM 错误，导致在该 GPU 上运行的所有其他进程被终止，破坏性极大。此外，如果某个程序单凭自身就把 GPU 打满到 100%，MPS 也无法让它更快，因为利用率不可能超过 100%。只有各个作业留出一些余量供其他作业填补时，MPS 才有益处。
+请注意，MPS 并不对 GPU 内存进行分区，所有进程共享完整的 GPU 内存空间。MPS 主要关乎计算共享与调度。问题在于，某个进程可能占用海量的 GPU 显存，让其他进程分配失败（OOM）；而且某个客户端一旦发生致命的 GPU 错误（例如非法内存访问），同一 MPS 服务器下的其他客户端也可能被一并终止，破坏性极大。此外，如果某个程序单凭自身就把 GPU 用到 100%，MPS 也无法让它更快，因为利用率不可能超过 100%。只有各个作业留出一些余量供其他作业填补时，MPS 才有益处。
 
 Another limitation of MPS is that, by default, all MPS clients must run as the same Unix user since they share a context. In multiuser clusters, this means MPS is usually set up at the scheduler level such that only one user’s jobs share a GPU at a time. Otherwise, you can configure a system-wide MPS that’s shared by all users, but understand that the jobs are not isolated from a security standpoint.
 
@@ -1112,7 +1112,7 @@ Modern NVIDIA drivers support multiuser MPS so that processes from different Uni
 
 Kubernetes time-slicing is sort of an automated time-sharing algorithm that doesn’t require MPS. However, this doesn’t overlap execution. Instead, it just switches more rapidly than the default driver would. Time-slicing may be useful for interactive workloads where you prefer isolation at the cost of some idle time. For high-throughput jobs, overlapping with MPS or splitting the GPU with a MIG is usually better than fine-grained time-slicing, as discussed next.
 
-Kubernetes 时间分片是一种不需要 MPS 的自动化分时算法，但它并不重叠执行，只是比默认驱动切换得更快。对于宁愿牺牲一些空闲时间来换取隔离的交互式工作负载，时间分片可能有用。对于高吞吐量作业，如接下来所讨论的，用 MPS 重叠执行或用 MIG 切分 GPU，通常比细粒度的时间分片更好。
+Kubernetes 时间分片不需要 MPS，它只是让多个 pod 共享同一块 GPU，执行仍由 GPU 默认的时间片调度轮流进行，并不重叠；而且它不提供显存隔离或故障隔离。对于隔离要求不高、只想让多个轻量的交互式工作负载共用一块 GPU 的场景，时间分片可能有用。对于高吞吐量作业，如接下来所讨论的，用 MPS 重叠执行或用 MIG 切分 GPU，通常比时间分片更好。
 
 ### MIG
 
@@ -1140,7 +1140,7 @@ By convention, NVIDIA’s MIG profile naming uses the prefix `<X>g to` denote th
 
 If a GPU has 132 SMs, each 1/7 slice represents 132 SMs × 1/7 = ~19 SMs in a group. As such, `1g` represents ~19 SMs, `2g` represents ~38 SMs, all the way up to 7g, which represents the total of ~132 SMs.
 
-如果一块 GPU 有 132 个 SM，那么每个 1/7 切片就代表一组 132 SM × 1/7 = ~19 个 SM。因此，`1g` 代表约 19 个 SM，`2g` 代表约 38 个 SM，一直到 7g，代表全部约 132 个 SM。
+如果一块 GPU 有 132 个 SM，那么每个 1/7 切片大约代表一组 132 SM × 1/7 = ~19 个 SM。因此，`1g` 大约代表 19 个 SM，`2g` 大约代表 38 个 SM，一直到 7g，代表全部约 132 个 SM。这只是粗略估算，实际每个切片的 SM 数由 GPU 的 GPC 划分决定，例如 H100（132 个 SM）的 1g 实例只有 16 个 SM。
 
 In contrast, and somewhat confusingly, the suffix `<Y>gb` specifies the exact amount of HBM GPU RAM in gigabytes that is reserved for that profile. The MIG profile values are fixed for each GPU generation and type and listed in the NVIDIA documentation. For the Blackwell B200, some of the MIG profile values are shown in Table 3-1.
 
@@ -1176,11 +1176,11 @@ Jobs can request MIG devices specifically, but you have to be careful to schedul
 
 One important operational note is that, in order to use MIG, you typically configure it at the system level—or at least at the node level. The GPU has to be put into MIG mode, the slices created, and the GPU reset. Once these happen, the slices appear as separate devices to the system—each with their own unique device ID.
 
-一个重要的运维注意事项是：要使用 MIG，通常需要在系统层面（至少在节点层面）进行配置，必须把 GPU 置入 MIG 模式、创建切片并重置 GPU。完成这些步骤后，这些切片会作为独立设备呈现给系统，每个切片都有自己唯一的设备 ID。
+一个重要的运维注意事项是：要使用 MIG，通常需要在系统层面（至少在节点层面）进行配置，必须先把 GPU 置入 MIG 模式（这一步需要重置 GPU），再创建切片。完成这些步骤后，这些切片会作为独立设备呈现给系统，每个切片都有自己唯一的设备 ID。
 
 If you’re not using all of the available MIG slices because of poor upfront planning, you’ll end up wasting resources by leaving them fragmented and unused. It’s important to plan partition sizes upfront to match your workloads—and adjust the partition sizes when the workload changes. You will need to reset the GPUs to pick up the change.
 
-如果前期规划不当，没有用满所有可用的 MIG 切片，这些碎片化、未使用的切片就是浪费。重要的是提前规划分区大小以匹配工作负载，并在工作负载变化时调整分区大小。调整后需要重置 GPU 才能生效。
+如果前期规划不当，没有用满所有可用的 MIG 切片，这些碎片化、未使用的切片就是浪费。重要的是提前规划分区大小以匹配工作负载，并在工作负载变化时调整分区大小。调整分区前需要先腾空该 GPU 上的工作负载，但无需重启系统。
 
 For large-scale model training jobs and inference servers that span many GPUs, MIG is typically not useful since we want access to the full set of GPUs. On the other hand, for multitenant, small-model inference servers that can run smaller GPU partitions, MIG and its isolation features could be useful.
 
@@ -1244,7 +1244,7 @@ GPU 上的 ECC 显存是另一个需要考量的因素。ECC 可确保发生单�
 
 Disabling ECC can free up a small amount of memory since ECC requires extra bits for error checking. This might yield a marginal performance gain by reducing the overhead associated with on-the-fly error checking, but typically just a few percent. However, turning off ECC also removes critical memory-error protection, which can lead to system instability or undetected data corruption.
 
-禁用 ECC 可以释放少量显存，因为 ECC 需要额外的比特位来做错误校验。它还能减少即时错误校验的开销，带来微小的性能提升，但通常只有几个百分点。然而，关闭 ECC 也会移除关键的内存错误保护，可能导致系统不稳定或未被察觉的数据损坏。
+对于采用 GDDR 显存的 GPU，禁用 ECC 可以释放少量显存，因为 ECC 要占用一部分显存来存放校验位；而 Hopper、Blackwell 这类采用 HBM 的数据中心 GPU，ECC 使用独立的校验位，关闭它几乎换不来额外的显存。关闭 ECC 也许能减少即时错误校验的开销，带来微小的性能提升，但通常只有几个百分点甚至更少。然而，关闭 ECC 也会移除关键的内存错误保护，可能导致系统不稳定或未被察觉的数据损坏。
 
 For NVIDIA’s data center GPUs, including Hopper and Blackwell, ECC comes enabled by default and is intended to remain enabled to ensure reliable, error-corrected computation and data integrity. For long training or inference jobs on huge models, a single memory error could crash the job completely or, even worse, silently corrupt your model without a warning.
 
@@ -1252,7 +1252,7 @@ NVIDIA 的数据中心级 GPU（包括 Hopper 和 Blackwell）默认启用 ECC�
 
 It’s recommended to always keep ECC on for any serious AI workload. The only time you’d possibly consider turning it off is in a research setting where you are fine with taking the risk because you need that extra sliver of memory for your model to fit into your limited-memory GPU cluster.
 
-建议在任何严肃的 AI 工作负载中始终保持 ECC 开启。唯一可能考虑关闭它的场合，是在研究环境中：你愿意承担这一风险，因为需要那一点额外的显存，才能让模型塞进显存有限的 GPU 集群。
+建议在任何严肃的 AI 工作负载中始终保持 ECC 开启。唯一可能考虑关闭它的场合，是愿意承担这一风险的研究环境；而且在 HBM GPU 上，关闭 ECC 几乎换不来额外的显存，也就很难借此让模型塞进显存有限的 GPU 集群。
 
 Toggling ECC mode requires resetting the GPU and likely restarting jobs that are currently running on that GPU. So it’s not a toggle that you want to switch frequently. Keep ECC on for stability and reliability. The peace of mind outweighs the negligible speedup of turning ECC off.
 
@@ -1284,7 +1284,7 @@ CUDA’s Unified Memory system lets you allocate memory without predefining whet
 
 PME automatically migrates memory pages between GPU memory and host CPU RAM when the GPU runs low on available memory. However, while PME provides flexibility, relying on it can introduce performance penalties compared to having enough GPU memory for your workload.
 
-GPU 可用显存不足时，PME 会自动在 GPU 显存与主机 CPU 内存之间迁移内存页。PME 虽然提供了灵活性，但与为工作负载配备足够的 GPU 显存相比，依赖它可能会损失性能。
+PME 会按访问需要在 GPU 显存与主机 CPU 内存之间迁移内存页；GPU 显存不足时，还会把页面逐出到主机内存，实现超额订阅。PME 虽然提供了灵活性，但与为工作负载配备足够的 GPU 显存相比，依赖它可能会损失性能。
 
 This GPU-to-CPU memory offloading can be slow, however, since CPU memory I/O is slower than GPU high-bandwidth memory (HBM) I/O, as we learned in Chapter 2. This mechanism is mostly a convenience for practitioners trying to run models that don’t fit into GPU RAM.
 
@@ -1296,19 +1296,19 @@ For performance-critical workloads, you generally want to avoid relying on unifi
 
 Libraries like PyTorch use a caching allocator so that when you free GPU memory, it doesn’t return the memory to the OS immediately. Instead, it keeps it to reuse for future allocations. This avoids memory fragmentation and the overhead of asking the OS to repeatedly allocate the same block of memory.
 
-PyTorch 等库使用缓存分配器（caching allocator），释放 GPU 显存时不会立即把它归还给操作系统，而是保留下来以便将来复用。这可以避免内存碎片化，以及反复请求操作系统分配同一块内存的开销。
+PyTorch 等库使用缓存分配器（caching allocator），释放 GPU 显存时不会立即把它归还给 CUDA 驱动，而是保留下来以便将来复用。这可以避免反复调用 cudaMalloc 和 cudaFree 的开销（cudaFree 还会引发设备同步）。
 
 You can configure PyTorch’s allocator using environment variables like `PYTORCH_ALLOC_CONF` (formerly `PYTORCH_CUDA_ALLOC_CONF`) to set a max pool size. We’ll cover optimizations to PyTorch’s memory-allocation mechanism in a later chapter.
 
-可以使用 `PYTORCH_ALLOC_CONF`（原为 `PYTORCH_CUDA_ALLOC_CONF`）等环境变量配置 PyTorch 的分配器，设置最大内存池大小。后面的章节会介绍针对 PyTorch 显存分配机制的优化。
+可以使用 `PYTORCH_ALLOC_CONF`（原为 `PYTORCH_CUDA_ALLOC_CONF`）等环境变量配置 PyTorch 的分配器，调整 max_split_size_mb、expandable_segments 等选项，以减少碎片、控制缓存行为。后面的章节会介绍针对 PyTorch 显存分配机制的优化。
 
 If you run into the GPU OOM error, which you surely will at some point, it’s likely caused by memory fragmentation or excessive memory caching. You can try to clear the cache using PyTorch’s `torch.cuda.empty_cache()`, but it almost always means your workload legitimately needs that much memory.
 
-GPU OOM 错误迟早会遇到，其原因很可能是内存碎片化或过度的内存缓存。可以尝试用 PyTorch 的 `torch.cuda.empty_cache()` 清空缓存，但这几乎总是意味着工作负载确实需要那么多显存。
+GPU OOM 错误迟早会遇到，碎片化或过多的缓存可能是原因之一。可以尝试用 PyTorch 的 `torch.cuda.empty_cache()` 清空缓存，但分配器在报 OOM 之前通常已经释放过缓存并重试，所以这一招很少奏效，出现 OOM 几乎总是意味着工作负载确实需要那么多显存。
 
 PyTorch also provides tools like `torch.cuda.memory_stats()` and `torch.cuda.mem` `ory_summary()` to help diagnose fragmentation by showing allocated versus reserved memory. NVIDIA’s Nsight Systems also shows GPU memory usage patterns to help identify memory leaks, long-lived allocations that correlate with leaks, CPU-GPU interconnect activity, and GPUDirect Storage timeline tracing. Additionally, the Nsight Compute profiler provides low-level kernel analysis, including occupancy, throughput, and NVLink usage. We’ll cover all of these in the upcoming chapters.
 
-PyTorch 还提供了 `torch.cuda.memory_stats()` 和 `torch.cuda.memory_summary()` 等工具，可以显示已分配显存与已预留显存，帮助诊断碎片化问题。NVIDIA 的 Nsight Systems 也能展示 GPU 显存使用模式，帮助识别内存泄漏、与泄漏相关的长期存活分配、CPU-GPU 互连活动，以及 GPUDirect Storage 时间线追踪。此外，Nsight Compute 分析器提供底层的内核分析，包括占用率（occupancy）、吞吐量和 NVLink 使用情况。后续章节会逐一介绍。
+PyTorch 还提供了 `torch.cuda.memory_stats()` 和 `torch.cuda.memory_summary()` 等工具，可以显示已分配显存与已预留显存，帮助诊断碎片化问题。NVIDIA 的 Nsight Systems 也能展示 GPU 显存使用模式，帮助识别内存泄漏、与泄漏相关的长期存活分配、CPU-GPU 互连活动，以及 GPUDirect Storage 时间线追踪。此外，Nsight Compute 分析器提供底层的核函数分析，包括占用率（occupancy）、吞吐量和 NVLink 使用情况。后续章节会逐一介绍。
 
 Docker provides the `--gpus` flag to select and expose GPUs to a container, but it does not support setting a GPU memory limit. If you need hard isolation for GPU memory or compute, use MIG to partition the device or use Multi-Process Service (MPS) with active thread percentage for fair sharing. Configure limits in Kubernetes using MIG resources like `nvidia.com/mig-2g.45gb` when you require strict partitioning.
 
@@ -1328,7 +1328,7 @@ A best practice is to monitor GPU memory usage with `nvidia-smi` or NVML APIs du
 
 Also, you should ensure that your CPU memory isn’t being swapped, as this would indirectly hurt your GPU utilization and goodput because each time your GPU tries to fetch something from the CPU host, but the host memory page has been swapped to disk, your performance will be bottlenecked by the much slower disk I/O. So it’s important to combine these memory-reduction best practices with the earlier advice about pinning memory, increasing the `ulimit`, and disabling swappiness, etc.
 
-此外，应确保 CPU 内存没有被交换出去，否则会间接损害 GPU 利用率和有效吞吐量（goodput）：GPU 要从 CPU 主机取数据，而该主机内存页已被交换到磁盘时，性能就会被慢得多的磁盘 I/O 拖累。因此，要把这些减少内存占用的最佳实践，与前文关于固定内存、提高 `ulimit`、禁用 swappiness 等建议结合起来。
+此外，应确保 CPU 内存没有被交换出去，否则会间接损害 GPU 利用率和有效吞吐量（goodput）：GPU 要从 CPU 主机取数据，而该主机内存页已被交换到磁盘时，性能就会被慢得多的磁盘 I/O 拖累。因此，要把这些减少内存占用的最佳实践，与前文关于固定内存、提高 `ulimit`、调低 swappiness 等建议结合起来。
 
 In short, it’s recommended to always keep the GPU driver loaded instead of unloading the GPU driver between jobs. This is similar to GPU persistence mode but at a deeper level. Some clusters are configured to unload the driver when no jobs are running in order to free OS kernel memory and for security. However, if you do that, the next job has to pay the cost of reloading the GPU driver and, if MIG is used, reconfiguring MIG slices.
 
@@ -1364,7 +1364,7 @@ One challenge when using containers with GPUs is making sure that the CUDA libra
 
 The general rule is that the host’s NVIDIA driver version must be at least as recent as the minimum driver version required by the CUDA version inside the container. For CUDA 13.x, the minimum required Linux host driver branch is R580 or newer. For CUDA 12.x, the minimum required Linux host driver branch is R525 or newer. Using a newer CUDA runtime with an older driver will cause the CUDA initialization to fail.
 
-一般规则是：宿主机的 NVIDIA 驱动版本不得低于容器内 CUDA 版本所要求的最低驱动版本。对于 CUDA 13.x，所需的最低 Linux 宿主机驱动分支为 R580 或更新版本。对于 CUDA 12.x，所需的最低 Linux 宿主机驱动分支为 R525 或更新版本。用较新的 CUDA 运行时搭配较旧的驱动，会导致 CUDA 初始化失败。
+一般规则是：宿主机的 NVIDIA 驱动版本不得低于容器内 CUDA 版本所要求的最低驱动版本。对于 CUDA 13.x，所需的最低 Linux 宿主机驱动分支为 R580 或更新版本。对于 CUDA 12.x，所需的最低 Linux 宿主机驱动分支为 R525 或更新版本。用较新的 CUDA 运行时搭配较旧的驱动，通常会导致 CUDA 初始化失败（数据中心 GPU 可以借助 CUDA 前向兼容包缓解这一问题）。
 
 > Each new CUDA version requires a minimum NVIDIA driver version. Always consult NVIDIA’s official compatibility matrix and upgrade the host driver when you update the CUDA toolkit.
 
@@ -1392,7 +1392,7 @@ The split between CUDA runtime libraries (container) and NVIDIA Container Toolki
 
 The key takeaway is that there is no hypervisor or virtualization layer involved when using containers for GPUs. The container is sharing the host kernel and driver directly, so when a kernel launches on the GPU, it’s as if it launched from the host.
 
-关键在于：在容器中使用 GPU 不涉及任何 hypervisor 或虚拟化层。容器直接共享宿主机的内核和驱动，因此在 GPU 上启动一个内核，就和从宿主机启动一样。
+关键在于：在容器中使用 GPU 不涉及任何 hypervisor 或虚拟化层。容器直接共享宿主机的内核和驱动，因此在 GPU 上启动一个核函数，就和从宿主机启动一样。
 
 In other words, you aren’t losing performance to Docker-based virtualization—unless you are using something like VMware or Single Root Input/Output Virtualization (SR-IOV) virtual GPUs, which is a special scenario that requires some tuning. With Docker plus NVIDIA, it’s basically the equivalent of bare metal performance.
 
@@ -1472,7 +1472,7 @@ Kubernetes（也称为 K8s）是 AI 训练和推理中常用的容器编排器�
 
 The NVIDIA Kubernetes GPU Operator automates the installation and lifecycle of all NVIDIA software, including driver libraries, the NVIDIA Kubernetes device plugin mentioned previously, and the NVIDIA Container Toolkit. It’s also responsible for node labeling using NVIDIA’s GPU Feature Discovery to label each GPU with its NUMA node and NVLink/NVSwitch ID. The scheduler can then use these labels to intelligently allocate GPUs to jobs. The GPU Operator also implements GPU monitoring using DCGM.
 
-NVIDIA Kubernetes GPU Operator 自动化了所有 NVIDIA 软件的安装和生命周期管理，包括驱动库、前文提到的 NVIDIA Kubernetes 设备插件以及 NVIDIA Container Toolkit。它还会使用 NVIDIA 的 GPU Feature Discovery 标注节点，为每块 GPU 打上 NUMA 节点和 NVLink/NVSwitch ID 的标签，调度器随后就能利用这些标签智能地把 GPU 分配给作业。GPU Operator 还使用 DCGM 实现 GPU 监控。
+NVIDIA Kubernetes GPU Operator 自动化了所有 NVIDIA 软件的安装和生命周期管理，包括驱动库、前文提到的 NVIDIA Kubernetes 设备插件以及 NVIDIA Container Toolkit。它还会使用 NVIDIA 的 GPU Feature Discovery 标注节点，为节点打上 GPU 型号、显存容量、GPU 数量、MIG 能力以及驱动和 CUDA 版本等标签，调度器随后就能利用这些标签把作业放到合适的节点上。GPU Operator 还使用 DCGM 实现 GPU 监控。
 
 When using Kubernetes to orchestrate GPU-based containers, you want it to allocate resources to containers in a manner that is aware of the hardware topology, including the NUMA node and network bandwidth configurations. However, by default, Kubernetes is not topology-aware. It treats each GPU as a resource but doesn’t know if GPU 0 and GPU 1 are on the same NUMA node or if they use the same NVLink interconnect. This could make a big difference.
 
@@ -1484,7 +1484,7 @@ Consider an 8-GPU server with two sets of 4 GPUs—each connected by NVLink. If 
 
 Allocating GPUs without topology awareness will introduce slow interconnects (e.g., InfiniBand or Ethernet) into the GPU-to-GPU route. This can cut your inter-GPU bandwidth in half. In this case, Kubernetes would ideally allocate four GPUs that are all interconnected by NVLink and use the same NUMA node rather than four that span different racks and NUMA domains.
 
-不考虑拓扑地分配 GPU，会把慢速互连（例如 InfiniBand 或 Ethernet）引入 GPU 到 GPU 的路径，可能让 GPU 间带宽减半。这时理想的做法，是让 Kubernetes 分配四块全部由 NVLink 互连、且属于同一个 NUMA 节点的 GPU，而不是四块横跨不同机架和 NUMA 域的 GPU。
+不考虑拓扑地分配 GPU，会让 GPU 之间的流量走 PCIe 甚至跨 CPU 插槽的互连等慢速路径，GPU 间带宽可能大幅下降。这时理想的做法，是让 Kubernetes 分配四块全部由 NVLink 互连、且属于同一个 NUMA 节点的 GPU，而不是四块横跨不同 NVLink 域和 NUMA 域的 GPU。
 
 For instance, consider NVIDIA’s NVL72 rack built on NVLink 5 interconnects, which connects 72 GPUs into a single high-bandwidth domain with a combined ~130 TB/s throughput inside the rack (72 GPUs \* 1.8 TB/s per GPU). In this configuration, if a Kubernetes scheduler isn’t topology aware, it might place a multi-GPU job across different NVLink domains—or even outside the NVL72 group. Allocating GPUs to a job without respecting the system’s topology would negate the benefits of the NVL72’s massive intra-rack bandwidth.
 
@@ -1500,7 +1500,7 @@ To avoid resource contention, you should try to either reserve the resources tha
 
 Kubernetes Topology Manager can provide detailed topology information. For example, it can detect that GPU 0 is connected to NUMA node 0, NVLink domain A, and PCIe bus Z. The Kubernetes scheduler can then use this information to allocate containers to GPUs in an optimal way for efficient processing and communication.
 
-Kubernetes Topology Manager 可以提供详细的拓扑信息。例如，它可以检测到 GPU 0 连接到 NUMA 节点 0、NVLink 域 A 和 PCIe 总线 Z。Kubernetes 调度器随后就能利用这些信息，以最利于高效处理和通信的方式把容器分配到 GPU 上。
+Kubernetes Topology Manager 是 kubelet 中的组件。它汇总 CPU Manager、Memory Manager 和设备插件给出的拓扑提示（例如 GPU 0 位于 NUMA 节点 0、挂在 PCIe 总线 Z 上），在节点上为容器对齐 CPU、内存和设备的分配，以便高效地处理和通信。需要注意，它只在单个节点内部起作用，不感知 NVLink 域，Kubernetes 调度器在选择节点时也不会用到这些信息。
 
 Topology-aware GPU scheduling is still maturing. In many clusters, administrators explicitly label nodes using Kubernetes labels to capture the GPU and system topology. These labels ensure that multi-GPU pods land on servers whose GPUs share the same NVLink interconnect or reside within the same NUMA domain.
 
@@ -1532,7 +1532,7 @@ In multinode deployments, job schedulers are essential for maximizing resource u
 
 These systems handle the allocation of GPUs to jobs and coordinate the launch of processes across nodes. If a training job requests 8 nodes with 8 GPUs per node, the scheduler will identify eligible nodes and start the job using tools like `mpirun` or container runtimes such as Docker. This way, each process is aware of all available GPUs in the job. Many clusters also rely on well-tested Docker repositories like NVIDIA’s NGC Docker repository to guarantee a consistent software environment—including GPU drivers, CUDA toolkits, PyTorch libraries, and other Python packages—across all nodes.
 
-这些系统负责把 GPU 分配给作业，并协调跨节点的进程启动。如果一个训练作业请求 8 个节点、每节点 8 块 GPU，调度器会找出符合条件的节点，并用 `mpirun` 等工具或 Docker 等容器运行时启动作业，让每个进程都能感知到该作业的所有可用 GPU。许多集群还依赖经过充分测试的 Docker 仓库（如 NVIDIA 的 NGC Docker 仓库），保证所有节点的软件环境一致，包括 GPU 驱动、CUDA 工具包、PyTorch 库和其他 Python 包。
+这些系统负责把 GPU 分配给作业，并协调跨节点的进程启动。如果一个训练作业请求 8 个节点、每节点 8 块 GPU，调度器会找出符合条件的节点，并用 `mpirun` 等工具或 Docker 等容器运行时启动作业，让每个进程都能感知到该作业的所有可用 GPU。许多集群还依赖经过充分测试的 Docker 仓库（如 NVIDIA 的 NGC Docker 仓库），保证所有节点的软件环境一致，包括 CUDA 工具包、PyTorch 库和其他 Python 包（GPU 驱动仍由宿主机提供）。
 
 With SLURM, similar issues exist. SLURM has the concept of “generic resources” for GPUs, and you can define that certain GPUs are attached to certain NUMA nodes or NVLinks/NVSwitches. Then in your job request, you can ask for GPUs that are, say, connected to the same NUMA node.
 
@@ -1568,11 +1568,11 @@ resources:
 
 Here, the configuration specifies running a pod on a node with at least two free `2g` `.45gb` instances on one GPU; in other words, 2 slices in which each slice is 2/7 of the SMs (`2g`). If a GPU has a total of 132 SMs, each is 2/7 × 132 SMs = ~38 SMs. Multiply this by 2), and the pod is allocating a total of ~76 SMs. The total memory allocation is 45 GB of GPU RAM.
 
-这里，该配置要求在某个节点上运行一个 pod，且该节点的一块 GPU 上至少有两个空闲的 `2g` `.45gb` 实例；也就是需要 2 个切片，每个切片占 2/7 的 SM（`2g`）。如果一块 GPU 共有 132 个 SM，每个切片为 2/7 × 132 SM = ~38 SM，两个切片合计约 76 个 SM。总显存分配为 45 GB 的 GPU 显存。
+这里，该配置要求在某个节点上运行一个 pod，且该节点的一块 GPU 上至少有两个空闲的 `2g` `.45gb` 实例；也就是需要 2 个切片，每个切片占 2/7 的 SM（`2g`）。如果一块 GPU 共有 132 个 SM，每个切片为 2/7 × 132 SM = ~38 SM，两个切片合计约 76 个 SM。总显存分配为 2 × 45 GB = 90 GB。
 
 Note that the scheduler cannot split these across GPUs or nodes. Kubernetes will schedule the pod only if a single node can provide both partitions. This is because pods cannot span multiple nodes. If no single node has two free `2g.45gb` slices available for a total of 76 SMs and 45 GB of GPU RAM (as calculated previously), the pod remains in a Kubernetes `Pending` (unscheduled) state and therefore won’t run—even if other nodes collectively have enough MIG capacity.
 
-请注意，调度器无法把这些切片拆分到不同 GPU 或节点上。只有某个节点能同时提供这两个分区时，Kubernetes 才会调度该 pod，因为 pod 不能跨越多个节点。如果没有任何一个节点有两个空闲的 `2g.45gb` 切片（即前面算出的共 76 个 SM 和 45 GB GPU 显存），该 pod 就会一直停留在 Kubernetes 的 `Pending`（未调度）状态，无法运行，即便其他节点合计有足够的 MIG 容量也是如此。
+请注意，调度器无法把这些切片拆分到不同 GPU 或节点上。只有某个节点能同时提供这两个分区时，Kubernetes 才会调度该 pod，因为 pod 不能跨越多个节点。如果没有任何一个节点有两个空闲的 `2g.45gb` 切片（即前面算出的共 76 个 SM 和 90 GB GPU 显存），该 pod 就会一直停留在 Kubernetes 的 `Pending`（未调度）状态，无法运行，即便其他节点合计有足够的 MIG 容量也是如此。
 
 This constraint highlights the importance of planning your MIG sizes according to typical workload needs. For instance, if many jobs request `2g.45gb` slices, you might configure each GPU to host three `2g.45gb` instances—among its seven possible slices —so that two such instances can co-reside on one GPU for a single pod.
 
@@ -1632,7 +1632,7 @@ When using a Kubernetes environment and you want to enable RDMA, consider instal
 
 > If you have InfiniBand or RoCE networking, remember to enable GPUDirect RDMA in the NVIDIA driver if your NIC supports it. This allows GPUs to directly exchange data with the NIC—bypassing the CPU for internode communication. This is essential for maintaining high performance in a multinode environment.
 
-> 如果使用 InfiniBand 或 RoCE 网络，请记得在 NVIDIA 驱动中启用 GPUDirect RDMA（前提是 NIC 支持）。这样 GPU 就能直接与 NIC 交换数据，在节点间通信中绕过 CPU，这对多节点环境下维持高性能至关重要。
+> 如果使用 InfiniBand 或 RoCE 网络，请记得启用 GPUDirect RDMA（前提是 NIC 支持，通常需要加载 nvidia-peermem 内核模块或使用 dma-buf）。这样 GPU 就能直接与 NIC 交换数据，在节点间通信中绕过 CPU，这对多节点环境下维持高性能至关重要。
 
 ### Reducing Kubernetes Orchestration Jitter
 
@@ -1656,7 +1656,7 @@ However, if the training job is running on a node that is also running an infere
 
 To safeguard against resource contention, Kubernetes lets you define resource requests and limits for pods. For example, you can specify that your training job requires 16 CPU cores and 64 GB of RAM. Kubernetes will then reserve those resources exclusively for your job and avoid scheduling other pods on the same CPUs.
 
-为防范资源争用，Kubernetes 允许为 pod 定义资源请求（requests）和限制（limits）。例如，可以指定训练作业需要 16 个 CPU 核心和 64 GB 内存，Kubernetes 会把这些资源专门预留给该作业，并避免在相同的 CPU 上调度其他 pod。
+为防范资源争用，Kubernetes 允许为 pod 定义资源请求（requests）和限制（limits）。例如，可以指定训练作业需要 16 个 CPU 核心和 64 GB 内存，Kubernetes 会在调度时为该作业预留这些资源容量；要真正独占特定的 CPU 核心，还需配合下文的 CPU Manager。
 
 These limits are enforced using Linux cgroups, so if your container exceeds its allocation, it can be throttled or even terminated by the OOM killer. It’s common practice to use resource requests—and optionally the CPU Manager feature to pin cores—to ensure that performance-critical jobs get exclusive access to the necessary CPU resources so that other processes cannot steal CPU time from your reserved cores.
 
@@ -1664,7 +1664,7 @@ These limits are enforced using Linux cgroups, so if your container exceeds its 
 
 Another source of jitter is background kernel threads and interrupts, as we discussed in Chapter 2 in the context of using interrupt request (IRQ) affinity. Similar to Kubernetes, if other pods are using the same network or disks as your job, the other pods might cause a lot of interrupts and extra kernel work on the compute nodes that host your job. This will cause jitter and affect your job’s performance.
 
-抖动的另一个来源是后台内核线程和中断，第 2 章讨论中断请求（IRQ）亲和性时提到过。在 Kubernetes 中也类似：如果其他 pod 与你的作业使用相同的网络或磁盘，它们可能会在你作业所在的计算节点上引发大量中断和额外的内核工作，造成抖动，影响作业性能。
+抖动的另一个来源是后台内核线程和中断，本章前面讨论中断请求（IRQ）亲和性时提到过。在 Kubernetes 中也类似：如果其他 pod 与你的作业使用相同的网络或磁盘，它们可能会在你作业所在的计算节点上引发大量中断和额外的内核工作，造成抖动，影响作业性能。
 
 Ideally, a GPU node is fully dedicated to your job. However, if it’s not, you should ensure that the node is carefully partitioned using Linux cgroup controllers for I/O and CPU so that other workloads don’t interfere.
 
@@ -1692,7 +1692,7 @@ If an unbounded container uses too much memory on the host, the infamous Linux �
 
 The OOM killer uses heuristics when deciding which pods to kill. Sometimes it decides to kill the largest running pod, which is likely your large training or inference job holding lots of data in CPU RAM to feed the GPUs. To avoid this, you can purposely not set strict memory limits on training or inference containers. This way, they can use all available memory, if needed.
 
-OOM killer 依据启发式规则决定终止哪些 pod。有时它会选择正在运行的最大的 pod，而这很可能正是在 CPU 内存中存放大量数据、为 GPU 供给数据的大型训练或推理作业。为避免这种情况，可以有意不给训练或推理容器设置严格的内存限制，让它们在需要时能使用所有可用内存。
+Linux OOM killer 按进程的 oom_score 选择终止对象，这个分数主要取决于内存占用，kubelet 还会根据 pod 的 QoS 类别调整 oom_score_adj。因此，在 CPU 内存中存放大量数据、为 GPU 供给数据的大型训练或推理作业往往首当其冲。不设内存限制并不能避免这一点：这样的 pod 属于 BestEffort 或 Burstable，节点内存紧张时反而更容易被终止。更稳妥的做法是为关键作业设置 Guaranteed QoS，并把内存请求和限制设在预期用量之上，留出余量。
 
 With proper monitoring and alerting, you can ensure the job doesn’t try to over-allocate beyond what you expect. If you do set a memory limit, make sure it’s above what you actually expect to use. This provides a bit of headroom to avoid getting killed by the OOM killer three days into a long-running training job.
 
@@ -1768,7 +1768,7 @@ Here is a list of key takeaways from this chapter, including optimizations acros
 
 - **让通信与计算重叠。** 把梯度同步、数据暂存等内存操作与正在进行的 GPU 计算重叠起来，减少等待数据传输的时间，维持高 GPU 利用率和更好的整体系统效率。
 
-- **调优并扩展网络栈。** 在多节点环境中，使用支持 RDMA 的网络（如 InfiniBand/以太网），并调优 TCP buffers、MTU、中断亲和性等网络设置，以在分布式训练和推理期间维持高吞吐量。
+- **调优并扩展网络栈。** 在多节点环境中，使用支持 RDMA 的网络（如 InfiniBand 或 RoCE 以太网），并调优 TCP buffers、MTU、中断亲和性等网络设置，以在分布式训练和推理期间维持高吞吐量。
 
 - **使用容器化与编排来保证一致性。** 使用容器运行时（如搭配 NVIDIA Container Toolkit 的 Docker）和编排平台（如搭配 NVIDIA GPU Operator 和设备插件的 Kubernetes），让整个软件栈（包括驱动、CUDA 库和应用代码）在各节点间保持一致。这些方案有助于对齐 CPU–GPU 亲和性，并根据硬件拓扑管理资源分配。
 
@@ -1800,12 +1800,12 @@ This chapter has demonstrated that even the most advanced GPUs can be hindered b
 
 Think of your entire system as a precision-engineered sports car where each component (CPU, memory, GPU, network, containers, orchestrators, and programming stack) must work seamlessly together to deliver maximum performance. Small tweaks, such as enabling persistence mode or optimizing CPU scheduling, may seem minor on their own, but when combined and scaled across a large GPU cluster, they can lead to substantial savings in time and cost. These optimizations ensure that GPUs are consistently operating near their peak efficiency when training massive transformer models and running complex inference pipelines.
 
-不妨把整个系统想象成一辆精工打造的跑车，每个组件（CPU、内存、GPU、网络、容器、编排器和编程栈）都必须无缝协作，才能发挥最大性能。启用持久化模式、优化 CPU 调度这类小调整，单独看似乎微不足道，但组合起来并推广到大型 GPU 集群后，就能在时间和成本上带来可观的节省。这些优化确保 GPU 在训练大规模 transformer 模型和运行复杂推理管线时，始终接近峰值效率。
+不妨把整个系统想象成一辆精工打造的跑车，每个组件（CPU、内存、GPU、网络、容器、编排器和编程栈）都必须无缝协作，才能发挥最大性能。启用持久化模式、优化 CPU 调度这类小调整，单独看似乎微不足道，但组合起来并推广到大型 GPU 集群后，就能在时间和成本上带来可观的节省。这些优化确保 GPU 在训练大规模 transformer 模型和运行复杂推理流水线时，始终接近峰值效率。
 
 As the field evolves and models continue to grow, the importance of system-level tuning will only increase. The techniques discussed in this chapter empower performance engineers and system architects to leverage every bit of hardware potential. This enables faster iteration cycles and more cost-effective AI deployments. Ultimately, a deeply optimized system accelerates research and makes cutting-edge AI applications more accessible to a broader audience.
 
-随着这一领域的发展和模型的持续增长，系统级调优只会越来越重要。本章讨论的技术能帮助性能工程师和系统架构师更充分地发挥硬件潜力，缩短迭代周期，让 AI 部署更具成本效益。
+随着这一领域的发展和模型的持续增长，系统级调优只会越来越重要。本章讨论的技术能帮助性能工程师和系统架构师更充分地发挥硬件潜力，缩短迭代周期，让 AI 部署更具成本效益。归根结底，深度优化的系统能加速研究，让更多人用上前沿的 AI 应用。
 
 Finally, remember that while the hardware and software stack may seem like an unmanageable amount of interconnected knobs and switches, small tweaks can translate into significant savings in time and cost. By continuously monitoring performance metrics and incrementally refining each layer of the stack, you can transform potential bottlenecks into opportunities for efficiency gains. Let the data guide you, and you will unlock the full potential of your AI system.
 
-最后请记住，软硬件栈看起来像是一大堆相互关联、难以驾驭的旋钮和开关，但只要持续监控性能指标，对每一层逐步调优，就能把潜在的瓶颈转化为提升效率的机会。
+最后请记住，软硬件栈看起来像是一大堆相互关联、难以驾驭的旋钮和开关，但小的调整就能在时间和成本上带来可观的节省。只要持续监控性能指标，对每一层逐步调优，就能把潜在的瓶颈转化为提升效率的机会。让数据来指引你，就能充分释放 AI 系统的潜力。
