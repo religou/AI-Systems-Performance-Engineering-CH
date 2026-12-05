@@ -88,7 +88,7 @@ If your access pattern still must be random, issue multiple reads in parallel us
 
 One should use a filesystem optimized for large, concurrent I/O. XFS is common on Linux NVMe servers. You should mount it with noatime to eliminate costly access-time updates on each read. For networked storage services like Amazon EFS, make sure your EFS filesystem is in Max I/O performance mode for the highest aggregate throughput. If you need consistent bandwidth, you can switch from the default Bursting throughput mode to Provisioned throughput. These settings ensure your I/O layer can keep up with massive, parallel AI workloads.
 
-应当使用针对大规模并发 I/O 优化的文件系统，Linux NVMe 服务器上常用 XFS。挂载时应使用 noatime 选项，免去每次读取时代价高昂的访问时间更新。对于 Amazon EFS 这样的网络存储服务，请确保 EFS 文件系统处于 Max I/O 性能模式，以获得最高的聚合吞吐量。如果需要稳定的带宽，可以从默认的 Bursting 吞吐模式切换到 Provisioned 吞吐模式。这些设置能确保 I/O 层跟上大规模并行的 AI 工作负载。
+应当使用针对大规模并发 I/O 优化的文件系统，Linux NVMe 服务器上常用 XFS。挂载时应使用 noatime 选项，免去每次读取时代价高昂的访问时间更新。对于 Amazon EFS 这样的网络存储服务，Max I/O 性能模式适合高度并行、能容忍更高延迟的工作负载，AWS 目前推荐大多数场景使用 General Purpose 模式。如果需要稳定的带宽，可以把吞吐模式从 Bursting 切换到 Provisioned 或 Elastic。这些设置能确保 I/O 层跟上大规模并行的 AI 工作负载。
 
 ## Tuning NVMe and Filesystem for Throughput
 
@@ -108,7 +108,7 @@ The legacy completely fair queueing (CFQ) scheduler is obsolete. Modern kernels 
 
 Another tuning aspect is read ahead. The kernel will automatically read ahead extra data when it detects sequential reads. You can see the read ahead setting in /sys/block/<device>/queue/read_ahead_kb. For example, by default it is likely set to 128 KB. If you are streaming large files, increase this to a few MB. This will improve your throughput by reducing syscall overhead and pipelining reads. This can be done using blockdev --setra on the device.
 
-另一个可调优的方面是预读。内核检测到顺序读时，会自动预读额外的数据。预读设置可以在 /sys/block/<device>/queue/read_ahead_kb 中查看，默认值通常为 128 KB。如果要流式读取大文件，可以把它调大到几 MB，降低系统调用开销，并让读取流水线化，从而提升吞吐量。具体可以在设备上使用 blockdev --setra 设置。
+另一个可调优的方面是预读。内核检测到顺序读时，会自动预读额外的数据。预读设置可以在 /sys/block/<device>/queue/read_ahead_kb 中查看，默认值通常为 128 KB。如果要流式读取大文件，可以把它调大到几 MB，降低系统调用开销，并让读取流水线化，从而提升吞吐量。具体可以在设备上使用 blockdev --setra 设置，注意它的单位是 512 字节的扇区。
 
 If using NVMe SSD disks, ensure that they are set up on the fastest interface available on your system. And make sure you have enough lanes (e.g., PCIe) so they’re not bottlenecked. Sometimes, multiple SSDs can be striped using RAID 0, for instance, to fully utilize these devices and maximize throughput—especially if a single disk cannot saturate your GPUs.
 
@@ -152,7 +152,7 @@ GDS 让 GPU 能够直接从存储设备读取数据，或通过网络存储栈�
 
 With GDS, the GPU can initiate a direct memory access (DMA) against the SSD or NIC to move the data into its own HBM memory. This bypasses the extra copy through the CPU’s path. GDS supports local NVMe devices and remote storage using NVMe-oF.
 
-借助 GDS，GPU 可以对 SSD 或 NIC（network interface card，网卡）发起直接内存访问（direct memory access，DMA），把数据搬入自己的 HBM 内存，从而绕过经由 CPU 的那次额外拷贝。GDS 支持本地 NVMe 设备，以及使用 NVMe-oF 的远程存储。
+借助 GDS，SSD 或 NIC（network interface card，网卡）的 DMA 引擎可以通过直接内存访问（direct memory access，DMA）把数据直接写入 GPU 的 HBM 内存，从而绕过经由 CPU 的那次额外拷贝；I/O 本身仍由 CPU 侧的 cuFile 与驱动发起和编排。GDS 支持本地 NVMe 设备，以及使用 NVMe-oF 的远程存储。
 
 In practice, GDS creates a direct DMA path that bypasses host memory bounce buffers between storage and GPU memory. This broadens the applicability of GDS to cluster filesystems and even some object storage systems. (Note: the CPU still configures and orchestrates the I/O.)
 
@@ -356,7 +356,7 @@ These random reads make conventional read data caching ineffective—and even co
 
 3FS is a Linux-based filesystem, which allows compatibility with existing applications while leveraging RDMA reads for direct GPU-accessible data transfers. Metadata is sharded and replicated across multiple nodes for scale-out performance. Data paths bypass the OS page cache entirely to maintain optimal throughput.
 
-3FS 是基于 Linux 的文件系统，因此能兼容现有应用，同时借助 RDMA 读取实现 GPU 可直接访问的数据传输。元数据经过分片，并在多个节点间复制，以获得横向扩展（scale-out）性能。数据路径完全绕过操作系统页缓存，以保持最优吞吐量。
+3FS 提供基于 FUSE 的客户端以兼容现有应用，同时提供原生的用户态 I/O 接口（USRBIO），借助 RDMA 读取把数据零拷贝地送入客户端的主机缓冲区。元数据经过分片，并在多个节点间复制，以获得横向扩展（scale-out）性能。数据路径完全绕过操作系统页缓存，以保持最优吞吐量。
 
 > If a file system is implemented using FUSE in user space, it will not be able to deliver a GDS path because GDS requires kernel-level filesystem integration with O_DIRECT semantics. Only GDS-enabled kernel clients or specifically integrated parallel file systems can provide direct transfers into GPU memory.
 
@@ -368,11 +368,11 @@ To feed data directly into GPU pipelines, DeepSeek integrates RDMA-based transfe
 
 3FS complements this chapter’s techniques for overlapping I/O with computation by enabling data prefetch and transfer to run concurrently with GPU kernels. 3FS effectively extends the cascading pipeline/wave concept (discussed in Chapter 4) to storage layers.
 
-3FS 让数据预取和传输能够与 GPU 内核并发运行，与本章介绍的 I/O 与计算重叠技术相辅相成，实际上把第 4 章讨论的级联流水线/波（wave）概念延伸到了存储层。
+3FS 让数据预取和传输能够与 GPU 核函数并发运行，与本章介绍的 I/O 与计算重叠技术相辅相成，实际上把第 4 章讨论的级联流水线/波（wave）概念延伸到了存储层。
 
 DeepSeek has publicly reported multi-terabyte-per-second aggregate read throughput for 3FS on large clusters, with results up to 7.3 TB/s in their environment. In another benchmark, a large 3FS cluster achieved aggregated read throughput on the order of 6.6 TB/s using a 68-node AI-HPC cluster with 10 × 16 TB NVMe SSDs and dual 100 Gb/s. It did this while concurrently serving background workloads at an additional 1.4 TB/s. This reported 3FS throughput, 6.6 TB/s, far exceeds Ceph’s ~1.1 TB/s on similar hardware.
 
-DeepSeek 公开报告称，3FS 在大型集群上可达到每秒数 TB 的聚合读吞吐量，在其环境中最高达 7.3 TB/s。在另一项基准测试中，一个大型 3FS 集群运行在由 68 个节点组成的 AI-HPC 集群上（每节点配备 10 × 16 TB NVMe SSD 和双 100 Gb/s 网络），聚合读吞吐量约为 6.6 TB/s，同时还以额外 1.4 TB/s 的速率服务后台工作负载。报告中 3FS 的 6.6 TB/s 吞吐量，远超 Ceph 在类似硬件上约 1.1 TB/s 的水平。
+DeepSeek 公开报告称，3FS 在大型集群上可达到每秒数 TB 的聚合读吞吐量，也有报道给出过最高 7.3 TB/s 的数字。按 3FS 开源仓库给出的数据，一个由 180 个存储节点组成的 3FS 集群（每节点配备 2 × 200 Gb/s InfiniBand 网卡和 16 块 14 TiB NVMe SSD），在 500 多个客户端节点并发读取、同时承载训练作业后台流量的压力测试中，聚合读吞吐量约为 6.6 TiB/s。另有报道称，Ceph 在类似硬件上只能达到约 1.1 TB/s，不过这类对比高度依赖具体配置。
 
 3FS achieves this performance by coordinating I/O across nodes. This level of sustained bandwidth helps prevent the data-staging phase from becoming the bottleneck—and helps keep GPU utilization high across both training and inference workloads.
 
@@ -460,7 +460,7 @@ Many data pipelines are already doing this, so you’ll just want to verify the 
 
 Libraries like nvJPEG can decode images on GPU. Modern GPUs add an on-die Decompression Engine supporting formats such as LZ4, Snappy, and Deflate to accelerate moving and unpacking data into GPU memory. If you store compressed batches on disk, Blackwell GPUs can decompress them in-pipeline using the Decompression Engine. This frees SMs to run higher-value tasks such as compute kernels. You should favor these compression formats for I/O bound workloads.
 
-nvJPEG 等库可以在 GPU 上解码图像。现代 GPU 还新增了片上解压引擎（Decompression Engine），支持 LZ4、Snappy、Deflate 等格式，可以加速数据搬运和解包到 GPU 显存的过程。如果把压缩后的批数据存放在磁盘上，Blackwell GPU 可以借助解压引擎在流水线中直接解压，从而让 SM（streaming multiprocessor，流式多处理器）腾出来执行计算内核等更有价值的任务。对于 I/O 受限的工作负载，应优先选用这些压缩格式。
+nvJPEG 等库可以在 GPU 上解码图像。现代 GPU 还新增了片上解压引擎（Decompression Engine），支持 LZ4、Snappy、Deflate 等格式，可以加速数据搬运和解包到 GPU 显存的过程。如果把压缩后的批数据存放在磁盘上，Blackwell GPU 可以借助解压引擎在流水线中直接解压，从而让 SM（streaming multiprocessor，流式多处理器）腾出来执行计算核函数等更有价值的任务。对于 I/O 受限的工作负载，应优先选用这些压缩格式。
 
 This is another way to offload arithmetic operations from the CPU to the GPU—and possibly overlap data decoding with gradient computations during training, for instance. And because of the high-bandwidth CPU-to-GPU NVLink-C2C interconnect (up to 900 GB/s bidirectional bandwidth), you can prevent CPU-assisted stages from becoming bottlenecks.
 
@@ -484,7 +484,7 @@ These tools include Linux iostat, iotop, nvme-cli, perf, and eBPF. In addition, 
 
 Also consider tools like Nsight Systems to trace I/O wait times and visualize overlap with GPU kernels. Use the Nsight Systems option --trace=gds. This will capture cuFile API activity and tracing on the timeline. You can also enable GDS cuFile static tracepoints using /etc/cufile.json to see cuFile events in Nsight Systems. Kernel-mode counters for NVMe peer-to-peer DMA paths are not exposed in Nsight Systems and may not be available for all GDS stacks.
 
-也可以考虑用 Nsight Systems 等工具追踪 I/O 等待时间，并以可视化方式查看它与 GPU 内核的重叠情况。使用 Nsight Systems 的 --trace=gds 选项，可以在时间线上捕获 cuFile API 的活动与追踪信息。还可以通过 /etc/cufile.json 启用 GDS 的 cuFile 静态追踪点（tracepoint），在 Nsight Systems 中查看 cuFile 事件。NVMe 对等（peer-to-peer）DMA 路径的内核态计数器不会在 Nsight Systems 中显示，也并非所有 GDS 软件栈都提供。
+也可以考虑用 Nsight Systems 等工具追踪 I/O 等待时间，并以可视化方式查看它与 GPU 核函数的重叠情况。使用 Nsight Systems 的 --trace=gds 选项，可以在时间线上捕获 cuFile API 的活动与追踪信息。还可以通过 /etc/cufile.json 启用 GDS 的 cuFile 静态追踪点（tracepoint），在 Nsight Systems 中查看 cuFile 事件。NVMe 对等（peer-to-peer）DMA 路径的内核态计数器不会在 Nsight Systems 中显示，也并非所有 GDS 软件栈都提供。
 
 Another tool is NVIDIA’s Data Center GPU Manager (DCGM), which reports useful GPU I/O statistics. Together, these GPU-specific tools complement host OS tools and give a more complete picture of GPU starvation due to I/O.
 
@@ -492,7 +492,7 @@ Another tool is NVIDIA’s Data Center GPU Manager (DCGM), which reports useful 
 
 In PyTorch, calling next(data_iterator) measures the total time your GPU sits idle waiting for the next batch. This time includes any background prefetching and the host → device copy—and not just the Python data-loading logic.
 
-在 PyTorch 中，对 next(data_iterator) 计时，测得的是 GPU 等待下一个批次而空闲的总时间。这段时间包括后台预取以及 host → device 拷贝，而不只是 Python 数据加载逻辑本身。
+在 PyTorch 中，对 next(data_iterator) 计时，测得的是主进程等待下一个批次的时间。它包括后台预取未能覆盖的部分，以及 DataLoader 内部的固定内存（pin_memory）拷贝，但通常不包括随后 .to("cuda") 的 host → device 拷贝。而且这段时间不一定等于 GPU 的空闲时间，因为 GPU 可能仍在执行之前排队的工作。
 
 If you want to isolate pure data-loading cost, you can temporarily set num_workers=0 so there’s no prefetch. Then you can time only the iterator pull. You can separately wrap your .to("cuda") or pinned-memory staging in its own timer (or use CUDA events) to capture the host → device copy overhead.
 
@@ -524,7 +524,7 @@ By comparing these two timings to your overall “GPU idle” time, you’ll kno
 
 By monitoring your storage pipeline, you might find, for instance, that your GPUs are spending 30% of their time waiting for data. In this case, the GPU’s overall throughput is limited by I/O, so you’ll want to implement some of the strategies mentioned here to reduce the I/O stalls and increase compute throughput. After tuning, for instance, maybe your GPUs are waiting only 5% of the time for data. You’d also see overall training steps per second increase proportionally—6× in this case.
 
-例如，监控存储流水线后，你可能发现 GPU 有 30% 的时间在等待数据。此时 GPU 的整体吞吐量受限于 I/O，就需要采用本章介绍的一些策略来减少 I/O 停顿、提升计算吞吐量。调优之后，GPU 等待数据的时间也许只剩 5%，每秒训练步数（training steps per second）也会相应增长，在本例中提升了 6 倍。
+例如，监控存储流水线后，你可能发现 GPU 有 30% 的时间在等待数据。此时 GPU 的整体吞吐量受限于 I/O，就需要采用本章介绍的一些策略来减少 I/O 停顿、提升计算吞吐量。调优之后，GPU 等待数据的时间也许只剩 5%，每秒训练步数（training steps per second）也会相应增长：GPU 实际工作的时间占比从 70% 升到 95%，吞吐量大约提升到原来的 1.36 倍。
 
 Storage and I/O optimization is often about eliminating small inefficiencies that add up; for instance, a 5 ms latency here and a 10 MB too-small buffer there. But at scale, fixing these inefficiencies makes a huge difference. The bottom line is similar to earlier sections: keep the pipeline full. In this case, not just the compute pipeline but the data pipeline as well. Every component from disk to GPU memory should be monitored, profiled, analyzed, and improved to ensure that data is streaming into those GPUs as continuously as possible.
 
@@ -536,7 +536,7 @@ Storage and I/O optimization is often about eliminating small inefficiencies tha
 
 In addition to raw storage I/O, the preprocessing and data loading pipeline on the CPU (or GPU) is a critical part of overall AI workload performance. A well-tuned data pipeline ensures that GPUs are never idle waiting for new data. Additionally, it’s important that the right amount of CPU work is being done in parallel to feed the GPU beast.
 
-除了底层的存储 I/O，运行在 CPU（或 GPU）上的预处理与数据加载流水线也是影响 AI 工作负载整体性能的关键环节。调优良好的数据流水线能确保 GPU 不会因等待新数据而空闲。此外，并行执行适量的 CPU 工作，为 GPU 这头“巨兽”持续供给数据，也同样重要。
+除了底层的存储 I/O，运行在 CPU（或 GPU）上的预处理与数据加载流水线也是影响 AI 工作负载整体性能的关键环节。调优良好的数据流水线能确保 GPU 不会因等待新数据而空闲。此外，并行执行适量的 CPU 工作，为 GPU 持续供给数据，也同样重要。
 
 Modern deep learning frameworks provide high-level APIs to load and preprocess data. These can—and should—be tuned for performance. We will discuss general strategies and NVIDIA’s tools like DALI and NeMo for advanced data pipeline management.
 
@@ -564,7 +564,7 @@ As mentioned, frameworks like PyTorch DataLoader let you specify num_work ers. E
 
 If your data loading logic is in Python, be wary of heavy Python-level processing. If you see pure Python code being used to tokenize individual lines of text in a loop, this is a red flag. In these cases, change to vectorize the operations, if possible. Or use C++/C bindings for improved performance. Many libraries exist for these types of common tasks, including the Hugging Face Tokenizers library and TorchText. While they have Python bindings, they are written in fast Rust/C++ under the hood for speed. At this point, Python is just an easy-to-use interface on top of the C/C++ code.
 
-如果数据加载逻辑用 Python 编写，就要警惕繁重的 Python 层处理。如果看到纯 Python 代码在循环中逐行对文本分词，这就是危险信号。此时应尽可能改为向量化操作，或使用 C++/C 绑定提升性能。这类常见任务已有许多现成的库，包括 Hugging Face 的 Tokenizers 库和 TorchText。它们虽然提供 Python 绑定，底层却用高速的 Rust/C++ 编写，Python 只是 C/C++ 代码之上一层易用的接口。
+如果数据加载逻辑用 Python 编写，就要警惕繁重的 Python 层处理。如果看到纯 Python 代码在循环中逐行对文本分词，这就是危险信号。此时应尽可能改为向量化操作，或使用 C++/C 绑定提升性能。这类常见任务已有许多现成的库，包括 Hugging Face 的 Tokenizers 库和 TorchText（后者已停止维护）。它们虽然提供 Python 绑定，底层却用高速的 Rust/C++ 编写，Python 只是 C/C++ 代码之上一层易用的接口。
 
 **Overlap CPU-GPU**
 
@@ -678,7 +678,7 @@ In this example, each of the 8 worker processes preloads batches of size 4 into 
 
 Consequently, while the GPU processes the current batch (batch N), the DataLoader is already preparing and transferring the next batch (batch N+1) in parallel. This overlap is critical. Without pinned memory, the system would need to pin the memory on the fly for each transfer, which would introduce unwanted latency. In essence, pinned memory ensures that data transfers from CPU to GPU happen more rapidly and concurrently with GPU computation, maximizing overall throughput.
 
-因此，GPU 处理当前批次（批次 N）时，DataLoader 已经在并行准备和传输下一个批次（批次 N+1）。这种重叠至关重要。如果没有固定内存，系统就要在每次传输时临时固定内存，引入不必要的延迟。本质上，固定内存让 CPU 到 GPU 的数据传输更快，并与 GPU 计算并发进行，从而最大化整体吞吐量。
+因此，GPU 处理当前批次（批次 N）时，DataLoader 已经在并行准备和传输下一个批次（批次 N+1）。这种重叠至关重要。如果没有固定内存，每次传输都要先拷贝到驱动内部的固定暂存缓冲区，而且无法真正异步，会引入不必要的延迟。本质上，固定内存让 CPU 到 GPU 的数据传输更快，并与 GPU 计算并发进行，从而最大化整体吞吐量。
 
 Another option is to enable persistent_workers=True so workers stay alive and keep filling the queue across epochs. This is most effective when you loop over the same dataset many times—especially if these iterations (aka epochs) are very short. Persistent workers can also help when worker startup incurs significant overhead due to importing modules, opening files, etc. With persistent workers, you avoid the cost of spawning and tearing down processes at each epoch boundary. Your workers stay alive so they can immediately begin prefetching for the next epoch with minimal overhead.
 
@@ -690,11 +690,11 @@ A common pitfall is introducing a hidden bottleneck in your pipeline. This is re
 
 If the DataLoader alone is too slow, optimize your Python pipeline by removing per-element logging, simplifying transforms, or adding more workers. If the gap between isolated loader speed and real-run loader speed is large, you’re likely bound by host → device transfers or kernel-launch overhead.
 
-如果 DataLoader 本身就太慢，就优化 Python 流水线：移除逐元素的日志记录、简化变换，或增加 worker。如果单独测得的加载速度与真实运行时的加载速度差距很大，那么很可能受限于 host → device 传输或内核启动（kernel-launch）开销。
+如果 DataLoader 本身就太慢，就优化 Python 流水线：移除逐元素的日志记录、简化变换，或增加 worker。如果单独测得的加载速度与真实运行时的加载速度差距很大，那么很可能受限于 host → device 传输或核函数启动（kernel launch）开销。
 
 > If you disable GPU kernels to isolate the DataLoader for profiling, you are also reducing CPU-side kernel-launch overhead. As such, your “pure” data-loading throughput will often appear lower than what you’ll see in a real training run. This is still a useful technique; just keep this in mind.
 
-> 为单独剖析 DataLoader 而禁用 GPU 内核时，CPU 侧的内核启动开销也随之减少。因此，测得的“纯粹”数据加载吞吐量往往会低于真实训练运行时的值。这项技术仍然有用，只是要记住这一点。
+> 为单独剖析 DataLoader 而禁用 GPU 核函数时，CPU 侧的核函数启动开销也随之消失，数据加载可以独占更多 CPU。因此，测得的“纯粹”数据加载吞吐量往往会高于真实训练运行时的值。这项技术仍然有用，只是要记住这一点。
 
 ### Scaling Out Workers as You Scale Out Number of GPUs
 
@@ -730,7 +730,7 @@ For example, DALI can decode JPEG images on the GPU and apply augmentations like
 
 DALI pipelines are defined declaratively as a static graph of operators. You subclass nvidia.dali.pipeline.Pipeline and declare your data sources and CPU/GPU ops in define_graph(). DALI then handles the execution, prefetching, and threading internally using its own thread pools and queues.
 
-DALI 流水线以声明式方式定义，是由算子（operator）构成的静态图。只需继承 nvidia.dali.pipeline.Pipeline，在 define_graph() 中声明数据源以及 CPU/GPU 算子，DALI 就会用自己的线程池和队列在内部处理执行、预取和线程调度。
+DALI 流水线以声明式方式定义，是由算子（operator）构成的静态图。只需继承 nvidia.dali.pipeline.Pipeline，在 define_graph() 中声明数据源以及 CPU/GPU 算子，DALI 就会用自己的线程池和队列在内部处理执行、预取和线程调度。新版 DALI 更推荐用 @pipeline_def 装饰器来定义流水线。
 
 If your workload is input-bound (e.g., model training), integrating DALI might significantly boost throughput. However, one must integrate it into the training loop itself, which adds some complexity and has a bit of a learning curve.
 
@@ -746,7 +746,7 @@ Consider a data pipeline that reads images and videos, performs augmentations, a
 
 By using DALI, you might drop CPU utilization to 200%, or just two cores, to perform the file reads while the GPU does the actual image and video decoding. And the GPU can perform the reads concurrently with computations.
 
-改用 DALI 后，CPU 利用率可能降到 200%，即只用两个核心执行文件读取，而由 GPU 完成实际的图像和视频解码。而且 GPU 可以一边计算，一边并发执行这些读取。
+改用 DALI 后，CPU 利用率可能降到 200%，即只用两个核心执行文件读取，而由 GPU 完成实际的图像和视频解码。而且这些解码工作可以与 GPU 上的计算并发进行。
 
 In practice, the real speedup depends entirely on where you place DALI in your flow. If you use DALI merely to decompress JPEGs and then immediately hand the raw pixels back to the CPU for augmentations and collation, you will incur extra host-device-host copies that can negate the performance gains of using DALI.
 
@@ -754,7 +754,7 @@ In practice, the real speedup depends entirely on where you place DALI in your f
 
 > A better approach to DALI might be to identify GPU-friendly preprocessing operations and fuse them directly into your GPU-based preprocessing computation graph. Most preprocessing can be done using existing CUDA-based libraries like TorchVision and TensorRT—or using custom CUDA kernels. This way, you avoid excessively moving data back and forth between the CPU and GPU. This could produce higher end-to-end performance than using DALI in your pipeline, so it’s worth exploring.
 
-> 相比使用 DALI，更好的做法也许是找出适合在 GPU 上执行的预处理操作，把它们直接融合到基于 GPU 的预处理计算图中。大多数预处理可以借助 TorchVision、TensorRT 等现有的 CUDA 库完成，也可以编写自定义 CUDA 内核。这样就避免了在 CPU 与 GPU 之间反复搬运数据，端到端性能可能高于在流水线中使用 DALI，值得尝试。
+> 相比使用 DALI，更好的做法也许是找出适合在 GPU 上执行的预处理操作，把它们直接融合到基于 GPU 的预处理计算图中。大多数预处理可以借助 TorchVision、TensorRT 等现有的 CUDA 库完成，也可以编写自定义 CUDA 核函数。这样就避免了在 CPU 与 GPU 之间反复搬运数据，端到端性能可能高于在流水线中使用 DALI，值得尝试。
 
 As always, benchmark the end-to-end system under realistic conditions. Compare a CPU-only pipeline, a DALI-enabled pipeline, and a fully fused GPU-graph implementation to determine which delivers the best balance of CPU savings and GPU utilization for your model and dataset.
 
@@ -802,7 +802,7 @@ In general, prepare your data before training. You should almost never be traini
 
 All the techniques described here are designed to never let the data loading pipeline cause your expensive GPU cluster to sit idle. The highest-performing GPU is useless if the data pipeline cannot supply inputs fast enough. Therefore, a holistic, full-stack optimization approach is required at all layers, including storage, network, CPU, and GPU.
 
-本节介绍的所有技术，目的都是不让数据加载流水线导致昂贵的 GPU 集群闲置。如果数据流水线供给输入的速度不够快，性能再高的 GPU 也毫无用处。因此，需要在存储、网络、CPU 和 GPU 各个层面采取全栈式的优化方法。
+本节介绍的所有技术，目的都是不让数据加载流水线导致昂贵的 GPU 集群闲置。如果数据流水线供给输入的速度不够快，性能再高的 GPU 也毫无用处。因此，需要在存储、网络、CPU 和 GPU 各个层面采取整体的、全栈式的优化方法。
 
 > NeMo’s data loading still runs on CPUs. To bypass CPU I/O, you need to integrate it with tools like GDS.
 
@@ -846,15 +846,15 @@ Start with a single GPU or a minimal setup and measure performance such as train
 
 To diagnose the exact cause of the bottleneck, we dive deeper and use a system-profiling tool like Nsight Systems (nsys) on the multi-GPU job as a whole to get an overview of where time is spent. The first step is to look at the GPU utilization timeline. Are the GPUs stalling frequently? If so, what are they waiting for? Also check CPU timelines. Is the main process lagging behind the other worker processes? Are there synchronization points where every thread is waiting? For example, if GPUs are idle during model training in a gradient all-reduce, you know communication is a bottleneck. If they are idle at the start of each iteration, perhaps data loading or a specific kernel is the bottleneck.
 
-为了诊断瓶颈的确切原因，需要进一步用 Nsight Systems（nsys）等系统级剖析工具分析整个多 GPU 作业，了解时间都花在了哪里。第一步是查看 GPU 利用率时间线：GPU 是否频繁停顿？如果是，在等待什么？还要检查 CPU 时间线：主进程是否落后于其他工作进程？是否存在所有线程都在等待的同步点？例如，如果 GPU 在训练的梯度 all-reduce 期间空闲，说明通信是瓶颈；如果在每次迭代开始时空闲，瓶颈可能在数据加载或某个特定内核。
+为了诊断瓶颈的确切原因，需要进一步用 Nsight Systems（nsys）等系统级剖析工具分析整个多 GPU 作业，了解时间都花在了哪里。第一步是查看 GPU 利用率时间线：GPU 是否频繁停顿？如果是，在等待什么？还要检查 CPU 时间线：主进程是否落后于其他工作进程？是否存在所有线程都在等待的同步点？例如，如果 GPU 在训练的梯度 all-reduce 期间空闲，说明通信是瓶颈；如果在每次迭代开始时空闲，瓶颈可能在数据加载或某个特定核函数。
 
 **Zoom into specific kernels if needed**
 
-**必要时放大到特定内核**
+**必要时放大到特定核函数**
 
 If you identify that a certain GPU operation (network or compute) is running slower than expected, you can dive deeper into the kernel using Nsight Compute (ncu) on that kernel to check its efficiency. For instance, in our earlier discussion, we looked at a NCCL kernel and saw only 60% SM utilization and high memory-stall counters when communication was traveling over PCIe instead of NVLink. After optimizing the communication to use NVLink, SM utilization rose to 90% SM busy—and measured fewer memory stalls. This kind of deep dive can confirm whether a kernel is network-bandwidth bound, memory-bandwidth bound, or compute bound. It will be one of these.
 
-如果发现某个 GPU 操作（网络或计算）比预期慢，可以用 Nsight Compute（ncu）深入分析该内核的效率。例如，前面讨论过一个 NCCL 内核：通信走 PCIe 而非 NVLink 时，SM 利用率只有 60%，内存停顿计数器也很高；把通信改为走 NVLink 后，SM 繁忙率升到 90%，内存停顿也减少了。这种深入剖析可以确认内核究竟受网络带宽、访存带宽还是计算能力限制，必居其一。
+如果发现某个 GPU 操作（网络或计算）比预期慢，可以用 Nsight Compute（ncu）深入分析该核函数的效率。例如，前面讨论过一个 NCCL 核函数：通信走 PCIe 而非 NVLink 时，SM 利用率只有 60%，内存停顿计数器也很高；把通信改为走 NVLink 后，SM 繁忙率升到 90%，内存停顿也减少了。这种深入剖析可以确认核函数究竟受网络带宽、访存带宽还是计算能力限制，必居其一。
 
 **Identify the cause**
 
@@ -862,7 +862,7 @@ If you identify that a certain GPU operation (network or compute) is running slo
 
 Once you spot a bottleneck, map it to a set of hypothetical causes and validate (or invalidate) them one by one. For example, if the bottleneck is network bound, maybe you’re not using RDMA or your message sizes are too small or you need better overlapping, etc. If the GPU is idle waiting for other GPUs, you might have a straggler situation in which one GPU is doing more work than others due to a data imbalance. If your workload is CPU bound, perhaps the data loader is not configured correctly or there is a CPU aggregation operation that is better suited for the GPU, etc. If the bottleneck is memory bound on the GPU, maybe some kernels are transferring too much data between registers and HBM memory, so you might try reducing the batch size or introducing kernel fusion, etc.
 
-发现瓶颈后，列出一组可能的原因，逐一验证或排除。例如，如果瓶颈在网络，可能是没有使用 RDMA、消息太小，或者需要更好的重叠。如果 GPU 在空闲等待其他 GPU，可能出现了掉队者（straggler），即某块 GPU 因数据不均衡而比其他 GPU 承担了更多工作。如果工作负载受 CPU 限制，可能是数据加载器配置不当，或者有某个 CPU 聚合操作更适合放到 GPU 上。如果 GPU 受访存限制，可能是某些内核在寄存器与 HBM 显存之间传输了过多数据，可以尝试减小批大小或引入内核融合。
+发现瓶颈后，列出一组可能的原因，逐一验证或排除。例如，如果瓶颈在网络，可能是没有使用 RDMA、消息太小，或者需要更好的重叠。如果 GPU 在空闲等待其他 GPU，可能出现了掉队者（straggler），即某块 GPU 因数据不均衡而比其他 GPU 承担了更多工作。如果工作负载受 CPU 限制，可能是数据加载器配置不当，或者有某个 CPU 聚合操作更适合放到 GPU 上。如果 GPU 受访存限制，可能是某些核函数在寄存器与 HBM 显存之间传输了过多数据，可以尝试核函数融合，或通过分块等方式提高数据复用。
 
 **Apply fixes or optimizations**
 
@@ -870,7 +870,7 @@ Once you spot a bottleneck, map it to a set of hypothetical causes and validate 
 
 After running through your hypotheses and finding the actual cause, it’s now time to take action. For network and communication bottleneck fixes, ensure GPUDirect RDMA is enabled, increase NCCL_NSOCKS_PERTHREAD if you have multiple NICs and are still network-bandwidth limited, and consider compressing data using techniques like gradient compression, which we cover in a later chapter. If you are crossing NUMA nodes, try a hierarchical approach or configure the NCCL topology to use fewer GPUs per NUMA node, etc.
 
-逐一检验假设、找到真正的原因后，就可以着手解决了。对于网络与通信瓶颈，要确保启用了 GPUDirect RDMA；如果有多块 NIC（network interface card，网卡）却仍受网络带宽限制，就增大 NCCL_NSOCKS_PERTHREAD；还可以考虑用梯度压缩等技术压缩数据（后面的章节会介绍）。如果通信跨越 NUMA 节点，可以尝试分层方法，或配置 NCCL 拓扑，让每个 NUMA 节点使用更少的 GPU。
+逐一检验假设、找到真正的原因后，就可以着手解决了。对于网络与通信瓶颈，要确保启用了 GPUDirect RDMA；如果有多块 NIC（network interface card，网卡）却仍受网络带宽限制，走 TCP 套接字传输时可以增大 NCCL_NSOCKS_PERTHREAD，走 InfiniBand/RoCE 时则应确认 NCCL 用上了所有 HCA；还可以考虑用梯度压缩等技术压缩数据（后面的章节会介绍）。如果通信跨越 NUMA 节点，可以尝试分层方法，或配置 NCCL 拓扑，让每个 NUMA 节点使用更少的 GPU。
 
 For intranode topology issues, if your GPUs are spread across PCIe switches, try binding your job to a single NUMA node’s GPUs if possible to avoid slow interconnects—or use more topology-aware algorithms. For CPU and data issues, check if the data loader is too slow. In this case, add more worker processes/threads or move some preprocessing to the GPU using DALI, for instance. Or do more offline preprocessing ahead of time. If one GPU is slower, maybe doing extra validation or logging, try reducing the work or moving it off the critical path using asynchronous operations.
 
@@ -926,7 +926,7 @@ By continuously following this workflow, you essentially create a feedback loop:
 
 In summary, treat performance just like a feature that needs constant testing and validation. Just like you write tests for code correctness, you should instrument tests for performance. For instance, does doubling GPUs roughly double throughput? If it doesn’t, dive in with the profiler and start the profiling and tuning workflow. It’s recommended to combine Nsight Systems for a high-level system view, Nsight Compute for low-level GPU kernel profiles, and logging for NCCL and PyTorch. Together, these will give you a comprehensive toolkit to pinpoint issues when they arise.
 
-总之，要像对待需要不断测试和验证的功能一样对待性能。就像为代码正确性编写测试一样，也应该为性能编写测试。例如，GPU 数量翻倍后，吞吐量是否大致翻倍？如果没有，就用剖析器深入分析，启动这套剖析与调优工作流。建议结合使用 Nsight Systems（高层系统视图）、Nsight Compute（底层 GPU 内核剖析）以及 NCCL 和 PyTorch 的日志，它们共同构成一套完整的工具箱，可以在问题出现时精准定位。
+总之，要像对待需要不断测试和验证的功能一样对待性能。就像为代码正确性编写测试一样，也应该为性能编写测试。例如，GPU 数量翻倍后，吞吐量是否大致翻倍？如果没有，就用剖析器深入分析，启动这套剖析与调优工作流。建议结合使用 Nsight Systems（高层系统视图）、Nsight Compute（底层 GPU 核函数剖析）以及 NCCL 和 PyTorch 的日志，它们共同构成一套完整的工具箱，可以在问题出现时精准定位。
 
 By the end of this process, you will have a finely tuned AI system. And as you update either code or hardware, iterate again. Performance tuning is never done in a dynamic, fast-moving environment like AI. But it gets easier when you know what to look for. This is exactly why you’re reading this book!
 
@@ -946,11 +946,11 @@ To figure out if the network is clogged or if the GPUs are too slow in this scen
 
 With the amount of communication fixed, reduce the batch size by half and see how this affects the achieved network throughput. If it remains at 60 GB/s, then the GPUs could have done more work, but the network isn’t letting them do more work. As such, the network is the limiting factor.
 
-在通信量固定的前提下，将批大小减半，观察它对实测网络吞吐量的影响。如果吞吐量仍保持在 60 GB/s，说明 GPU 本可以做更多工作，但网络不允许它们做更多——因此网络是限制因素。
+在通信量固定的前提下，将批大小减半，观察它对实测网络吞吐量的影响。如果吞吐量仍保持在 60 GB/s，说明 GPU 本可以做更多工作，但网络不允许它们做更多，因此网络是限制因素。
 
 However, if the achieved network utilization drops below 60 GB/s to, say, 40 GB/s, the GPUs are starving the network by not finishing computations fast enough to keep the NIC busy. In this case, the network is idle, waiting for more data from the GPUs. As such, compute is the limiting factor and not the network.
 
-然而，如果实测网络利用率从 60 GB/s 下降到比如 40 GB/s，那就是 GPU 在“饿着”网络：它们没能足够快地完成计算，无法让 NIC 保持繁忙。在这种情况下，网络处于空闲状态，等待 GPU 传来更多数据。因此计算才是限制因素，而非网络。
+然而，如果实测网络利用率从 60 GB/s 下降到比如 40 GB/s，那就是 GPU 跟不上网络：它们没能足够快地完成计算，无法让 NIC 保持繁忙。在这种情况下，网络处于空闲状态，等待 GPU 传来更多数据。因此计算才是限制因素，而非网络。
 
 You can further validate this hypothesis by reversing the experiment and doubling the batch size. Again, the amount of all-reduce gradient communication stays the same. So if communication is the true limiter, you will see the NIC stay at 60 GB/s as the batch size and compute workload increase. But if compute was the limiter, the percentage of total iteration time spent in all-reduce communication will shrink relative to the growing compute time.
 
@@ -962,7 +962,7 @@ Watching both the absolute GB/s on the NIC and the relative time spent in commun
 
 > Use Nsight Systems to get an end-to-end timeline. If you see GPUs idle, waiting on data in the form of long gaps between compute kernels corresponding to NCCL wait, then you’re most likely communication bound. If the GPUs are busy but not reaching expected FLOPS, you are likely memory bound or compute bound. Nsight Compute and the PyTorch profiler can help determine the kernel’s memory and compute efficiency.
 
-> 使用 Nsight Systems 获取端到端时间线。如果 GPU 处于空闲、等待数据的状态，表现为计算内核之间出现与 NCCL wait 对应的长间隙，那么很可能受通信限制。如果 GPU 很忙却达不到预期的 FLOPS，则很可能受访存或计算限制。Nsight Compute 和 PyTorch profiler 可以帮助判断内核的访存效率与计算效率。
+> 使用 Nsight Systems 获取端到端时间线。如果 GPU 处于空闲、等待数据的状态，表现为计算核函数之间出现与 NCCL wait 对应的长间隙，那么很可能受通信限制。如果 GPU 很忙却达不到预期的 FLOPS，则很可能受访存或计算限制。Nsight Compute 和 PyTorch profiler 可以帮助判断核函数的访存效率与计算效率。
 
 ## Key Takeaways
 
@@ -970,7 +970,7 @@ Watching both the absolute GB/s on the NIC and the relative time spent in commun
 
 Peak performance in distributed AI comes from co-optimizing across the full stack from GPU kernels and network transfers to CPU threads and storage. A weakness in any one of these can bottleneck the whole system. Here are the key lessons to remember when tuning your storage layer:
 
-分布式 AI 的峰值性能来自对整个技术栈的协同优化，从 GPU 内核、网络传输到 CPU 线程和存储，任何一个环节的短板都可能成为整个系统的瓶颈。以下是调优存储层时需要牢记的关键经验：
+分布式 AI 的峰值性能来自对整个技术栈的协同优化，从 GPU 核函数、网络传输到 CPU 线程和存储，任何一个环节的短板都可能成为整个系统的瓶颈。以下是调优存储层时需要牢记的关键经验：
 
 **Scale the input data pipeline along with scaling your compute**
 
@@ -986,7 +986,7 @@ Don’t neglect storage and data loading when scaling up GPUs. Ensure that your 
 
 NCCL is designed for scalable collective (all-reduce, etc.) communication often used in model training. NIXL is targeted at high-throughput point-to-point and streaming transfers common in model inference. Use NIXL where token streaming dominates the workload. In contrast, prefer NCCL/NVSHMEM for bulk collective and symmetric-memory patterns. GPUDirect RDMA and GDS remove the host memory bounce buffer for network and storage I/O, respectively, while the CPU still schedules and controls transfers. Always use DistributedData Parallel over DataParallel for multi-GPU training. These purpose-built libraries and frameworks exist—and are heavily tuned—to squeeze performance out of hardware. Leverage them instead of reinventing the wheel.
 
-NCCL 专为可扩展的集合通信（all-reduce 等）设计，常用于模型训练。NIXL 面向模型推理中常见的高吞吐点对点传输与流式传输。负载以 token 流式传输为主时，使用 NIXL；对于大批量集合通信与对称内存（symmetric-memory）模式，则优先选择 NCCL/NVSHMEM。GPUDirect RDMA 和 GDS 分别为网络 I/O 和存储 I/O 去掉了主机内存中转缓冲区，但 CPU 仍负责调度和控制传输。多 GPU 训练始终应使用 DistributedDataParallel 而非 DataParallel。这些专门打造、经过大量调优的库和框架，正是为了充分发挥硬件性能。应善加利用，不要重复造轮子。
+NCCL 专为可扩展的集合通信（all-reduce 等）设计，常用于模型训练。NIXL 面向模型推理中常见的高吞吐点对点传输与流式传输。负载以 KV 缓存搬运这类点对点大块传输为主时，使用 NIXL；对于大批量集合通信与对称内存（symmetric-memory）模式，则优先选择 NCCL/NVSHMEM。GPUDirect RDMA 和 GDS 分别为网络 I/O 和存储 I/O 去掉了主机内存中转缓冲区，但 CPU 仍负责调度和控制传输。多 GPU 训练始终应使用 DistributedDataParallel 而非 DataParallel。这些专门打造、经过大量调优的库和框架，正是为了充分发挥硬件性能。应善加利用，不要重复造轮子。
 
 **Profile end-to-end**
 
@@ -994,7 +994,7 @@ NCCL 专为可扩展的集合通信（all-reduce 等）设计，常用于模型�
 
 It’s not always obvious where the bottleneck is. Use profilers like Nsight Systems, Nsight Compute, and PyTorch profiler to see where time is spent. GPUs are either compute bound, communication bound, or I/O bound. Following the profiling examples that we discussed earlier can help guide you to the source of the problem. For instance, you can verify that NCCL kernels are interwoven properly with compute and check GPU idle times in Nsight Systems.
 
-瓶颈所在并不总是显而易见。使用 Nsight Systems、Nsight Compute 和 PyTorch profiler 等剖析器，看看时间花在了哪里。GPU 的瓶颈无非是计算、通信或 I/O 三者之一，参照前面讨论过的剖析示例，可以找到问题的根源。例如，可以在 Nsight Systems 中确认 NCCL 内核是否与计算恰当交错，并检查 GPU 的空闲时间。
+瓶颈所在并不总是显而易见。使用 Nsight Systems、Nsight Compute 和 PyTorch profiler 等剖析器，看看时间花在了哪里。GPU 的瓶颈无非是计算、通信或 I/O 三者之一，参照前面讨论过的剖析示例，可以找到问题的根源。例如，可以在 Nsight Systems 中确认 NCCL 核函数是否与计算恰当交错，并检查 GPU 的空闲时间。
 
 ## Conclusion
 
