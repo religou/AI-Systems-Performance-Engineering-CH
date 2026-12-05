@@ -36,7 +36,7 @@ GPU 依靠大规模并行来隐藏数据传输延迟，例如图 6-1 所示的 C
 
 Within a Blackwell SM, multiple warp schedulers issue instructions to the available pipelines; four independent warp schedulers allow up to four warps to issue instructions to the available pipelines on every cycle. Furthermore, each scheduler supports dual-issue capable of issuing two independent instructions (e.g., one arithmetic and one memory operation) per warp. Note that the dual-issue must come from the same warp—and not across warps.
 
-在 Blackwell SM 内部，四个独立的 warp 调度器（warp scheduler）向可用的流水线发射指令，每个周期最多可推进四个 warp。此外，每个调度器都支持双发射（dual-issue），能为一个 warp 同时发射两条独立指令（例如一条算术运算和一条内存操作）。注意，双发射的两条指令必须来自同一个 warp，不能跨 warp。
+在 Blackwell SM 内部，四个独立的 warp 调度器（warp scheduler）向可用的流水线发射指令，每个周期最多可推进四个 warp。需要说明的是，从 Volta 架构起，每个调度器每个时钟周期只为一个 warp 发射一条指令，NVIDIA 并未公开双发射（dual-issue）能力。算术指令和内存指令之所以能同时推进，是因为它们发射后会进入各自独立的执行流水线（如 FP32、Tensor Core、LD/ST），在流水线中相互重叠。
 
 In the best case, one warp from each scheduler can issue an instruction concurrently each cycle, allowing four warps to execute in parallel per cycle. This further boosts throughput when instruction mixing is utilized, as shown in Figure 6-2.
 
@@ -52,7 +52,7 @@ Here, each SM is subdivided into four independent scheduling partitions—each w
 
 Within each of the four “mini-SM” partitions, the scheduler can issue two instructions per cycle from the same warp: one arithmetic instruction (e.g., INT32, FP32, or Tensor Core) and one memory instruction (a load or store). This is why the scheduler is called *dual-issue*. Table 6-1 summarizes these numbers.
 
-在每个“迷你 SM”分区内部，调度器每个周期都能从同一个 warp 发射两条指令：一条算术指令（例如 INT32、FP32 或 Tensor Core）和一条内存指令（加载或存储），因此称为*双发射*。表 6-1 汇总了这些数字。
+在每个“迷你 SM”分区内部，调度器每个周期从一个就绪的 warp 发射一条指令。先后发射的算术指令（例如 INT32、FP32 或 Tensor Core）和内存指令（加载或存储）会分别进入不同的流水线并行执行，因此合理地混合这两类指令能提高吞吐量。表 6-1 汇总了这些数字。
 
 *Table 6-1. Key SM scheduler and instruction-issue limits (per clock cycle)*
 
@@ -78,11 +78,11 @@ Within each of the four “mini-SM” partitions, the scheduler can issue two in
 
 So in the best case you could dual-issue four math and four memory instructions across four warps every cycle. This would maximize both compute and memory throughput simultaneously. These numbers are a result of the SM’s four-way partitioning—as well as its ability to pick one warp per partition and issue two orthogonal instructions each cycle.
 
-因此在最好的情况下，每个周期可以在四个 warp 上双发射四条算术指令和四条内存指令，同时把计算吞吐量和内存吞吐量推到最大。这些数字来自 SM 的四路分区，以及它每个周期为每个分区挑选一个 warp、发射两条正交指令的能力。
+因此在最好的情况下，四个分区每个周期各发射一条指令，算术流水线和内存流水线可以同时保持忙碌，让计算吞吐量和内存吞吐量都接近上限。这些数字来自 SM 的四路分区，以及每个分区每个周期挑选一个就绪 warp 发射指令的能力。
 
 The Special Function Unit (SFU) sits alongside the INT32, FP32, and Tensor Core pipelines. They handle transcendental operations (e.g., sine, cosine, reciprocal, square root). However, they are not part of the dual-issue math and memory pair. SFUs use a dedicated SFU pipeline that runs independently of the main INT32/FP32 and load/store (LD/ST) pipelines.
 
-特殊功能单元（Special Function Unit，SFU）与 INT32、FP32 和 Tensor Core 流水线并列，负责处理超越函数运算（例如正弦、余弦、倒数、平方根），但不属于双发射的算术与内存指令对。SFU 使用专用的 SFU 流水线，独立于主 INT32/FP32 和加载/存储（load/store，LD/ST）流水线运行。
+特殊功能单元（Special Function Unit，SFU）与 INT32、FP32 和 Tensor Core 流水线并列，负责处理超越函数运算（例如正弦、余弦、倒数、平方根）。SFU 指令同样由调度器发射，但在专用的 SFU 流水线上执行，独立于主 INT32/FP32 和加载/存储（load/store，LD/ST）流水线运行。
 
 Because SFUs occupy a separate pipeline and can execute in parallel when needed, the SM can continue issuing math and memory instructions without waiting for the slower functions to complete. This separation increases instruction‐level parallelism and overall throughput even further for mixed‐operation kernels. They keep complex math operations from stalling the core compute and memory pipelines.
 
@@ -90,7 +90,7 @@ Because SFUs occupy a separate pipeline and can execute in parallel when needed,
 
 Because there are four schedulers—and each can typically issue one warp instruction per cycle—up to four warps can make forward progress each cycle when there is sufficient independent work and issue-pairing. For instance, the memory operations can flow through the SM’s combined 16 load/store (LD/ST) pipelines (four LD/ST pipelines per scheduler). These will read or write data to L1/shared memory, L2 cache, or global memory (covered in an upcoming section).
 
-由于有四个调度器，且每个调度器通常每个周期能发射一条 warp 指令，因此在独立工作和发射配对足够时，每个周期最多可推进四个 warp。例如，内存操作可以流经 SM 合计 16 条加载/存储（LD/ST）流水线（每个调度器四条），这些流水线负责读写 L1/共享内存、L2 缓存或全局内存（后面的小节会讨论）。
+由于有四个调度器，且每个调度器通常每个周期能发射一条 warp 指令，因此在独立工作足够时，每个周期最多可推进四个 warp。例如，内存操作会流经 SM 的加载/存储（LD/ST）单元（以 Ampere、Hopper 公布的 SM 结构为例，每个分区 8 个，整个 SM 共 32 个），这些流水线负责读写 L1/共享内存、L2 缓存或全局内存（后面的小节会讨论）。
 
 > Exact LD/ST pipeline counts and pairings are not guaranteed. Rely on profiling counters to determine whether your kernel is limited by memory issue or compute issue. And consult the NVIDIA documentation for specifics of your architecture. The Blackwell tuning guide is a good place to start.
 
@@ -154,7 +154,7 @@ Within each thread block, threads share data using low-latency on-chip shared me
 
 The goal is to minimize synchronization points. However, the GPU hardware will attempt to hide long-latency events such as global-memory loads, cache fills, and pipeline stalls by rapidly switching among warps.
 
-不过，GPU 硬件会在多个 warp 之间快速切换，以隐藏全局内存加载、缓存填充和流水线停顿等长延迟事件。
+目标是尽量减少同步点。不过，GPU 硬件会在多个 warp 之间快速切换，以隐藏全局内存加载、缓存填充和流水线停顿等长延迟事件。
 
 Thread blocks are subdivided into warps of 32 threads that execute in lockstep under the SIMT model using a warp scheduler. This is shown in Figure 6-7.
 
@@ -190,7 +190,7 @@ Throughput also hinges on warp execution efficiency. Threads in a warp must foll
 
 By masking inactive lanes and running extra passes to cover each branch, warp divergence multiplies the overall execution time by the number of branches. We’ll dive deeper into warp divergence in Chapter 8—as well as ways to detect, profile, and mitigate it.
 
-warp 分歧需要屏蔽非活跃的 lane，并额外执行若干遍以覆盖每条分支，因此整体执行时间会成倍增加，倍数等于分支数量。第 8 章会深入探讨 warp 分歧，以及检测、剖析和缓解它的方法。
+warp 分歧需要屏蔽非活跃的 lane，并额外执行若干遍以覆盖每条分支，因此分歧代码段的执行时间会成倍增加，倍数大致等于分支数量。第 8 章会深入探讨 warp 分歧，以及检测、剖析和缓解它的方法。
 
 > Divergence is an issue only for threads within a single warp. Different warps can follow different branches with no performance penalty.
 
@@ -288,7 +288,7 @@ Here, we see that the maximum number of concurrent warps per SM on Blackwell is 
 
 While it’s good to know the theoretical grid limits, you will typically be bound by the thread/block/per-SM limits shown previously. If you ever need more than 65,535 blocks in one dimension, you can launch a 2D or 3D grid to split your work across multiple kernel launches (multilaunch). We show an example of this in a later section. In practice, it’s rare to hit the grid size limit before hitting other resource limits.
 
-了解网格的理论上限固然有益，但通常会先受制于前面列出的线程/块/每 SM 上限。如果确实需要在某一维度上超过 65,535 个块，可以启动 2D 或 3D 网格，或把工作拆分到多次核函数启动（multilaunch）中，后面的小节会给出示例。实际上，很少会先于其他资源上限触及网格大小上限。
+了解网格的理论上限固然有益，但通常会先受制于前面列出的线程/块/每 SM 上限。网格的 x 维度最多可达 2^31−1 个块，只有 y、z 维度的上限是 65,535，所以一维网格通常不会碰到这个上限。如果确实需要在 y 或 z 维度上超过 65,535 个块，可以调整网格的维度划分，或把工作拆分到多次核函数启动（multilaunch）中，后面的小节会给出示例。实际上，很少会先于其他资源上限触及网格大小上限。
 
 ### CUDA GPU Backward and Forward Compatibility Model
 
@@ -502,23 +502,23 @@ You can pass additional, advanced, CUDA-specific parameters to your kernel at la
 
 And you might be wondering why we have to pass N, the size of the input array. This seems redundant since the kernel should be able to inspect the size of the array. However, this is the core difference between a GPU CUDA kernel function and a typical CPU function: a CUDA kernel function is designed to work inside of a single thread, alongside thousands of other threads, on a partition of the input data. As such, N defines the size of the partition that this particular kernel will process.
 
-你可能会疑惑，为什么必须传入输入数组的大小 N。这看似多余，核函数似乎应该能自己获取数组大小。然而，这正是 GPU CUDA 核函数与普通 CPU 函数的核心区别：CUDA 核函数在单个线程内运行，与数千个其他线程一起处理输入数据的一个分区。因此，N 定义了这个核函数要处理的分区大小。
+你可能会疑惑，为什么必须传入输入数组的大小 N。这看似多余，核函数似乎应该能自己获取数组大小。然而，核函数拿到的只是一个裸指针 d_input，指针本身并不携带数组长度信息。这也体现了 GPU CUDA 核函数与普通 CPU 函数的区别：同一个核函数会在数千个线程中同时运行，每个线程只负责输入数据中的一个元素，需要用 N 判断自己的索引是否落在数组范围之内。
 
 Combined with the built-in kernel variables blockDim (1 in this case since we’re passing a one-dimensional input array), blockIdx, and threadIdx, the kernel calculates the specific idx into the input array. This unique idx lets the kernel process every element of the input array cleanly and uniquely, in parallel, across many threads running across many different SMs simultaneously.
 
-核函数结合内置变量 blockDim（本例中为 1，因为传入的是一维输入数组）、blockIdx 和 threadIdx，算出它在输入数组中的具体索引 idx。借助这个唯一的 idx，同时运行在许多 SM 上的众多线程可以并行地处理输入数组中的每个元素，互不重复。
+核函数结合内置变量 blockDim（这是一维启动，blockDim.x 等于每个线程块的线程数，y、z 维度都为 1）、blockIdx 和 threadIdx，算出它在输入数组中的具体索引 idx。借助这个唯一的 idx，同时运行在许多 SM 上的众多线程可以并行地处理输入数组中的每个元素，互不重复。
 
 Note the bounds check if (idx < N). This is needed to avoid out-of-range access (bounds check) since N may not be an exact multiple of the block size. For instance, consider a scenario in which the input array is size 63, so N = 63. The warp scheduler will likely assign two warps (32 threads each) to process the 63 elements in the input array.
 
-注意其中的边界检查 if (idx < N)。N 未必恰好是块大小的整数倍，因此需要它来避免越界访问。例如，输入数组大小为 63，即 N = 63，warp 调度器很可能会分配两个 warp（每个 32 线程）来处理这 63 个元素。
+注意其中的边界检查 if (idx < N)。N 未必恰好是块大小的整数倍，因此需要它来避免越界访问。例如，输入数组大小为 63，即 N = 63，有效索引是 0–62；网格中前 64 个线程分属两个 warp（每个 32 线程），其中前 63 个线程各处理一个元素。
 
 The first warp will run 32 instances of the kernel simultaneously to process elements 0–31 and never exceed N = 63. That’s straightforward. The second warp, running in parallel with the first warp, will expect to process elements 32–64. However, it will stop when it reaches N = 63.
 
-第一个 warp 同时运行 32 个核函数实例，处理元素 0–31，不会超出 N = 63。与之并行运行的第二个 warp 本应处理元素 32–64，但会在到达 N = 63 时停止。
+第一个 warp 的 32 个线程同时处理元素 0–31，不会越界。与之并行运行的第二个 warp 对应元素 32–63，但其中 idx = 63 已经超出范围（同一线程块中其余 warp 的线程索引更大），这些线程都必须跳过。
 
 Without the if (idx < N) bounds check, the second warp will try to process idx = 64, and it will throw an illegal memory access error (e.g., cudaErrorIllegalAddress). The bounds check ensures that every thread either works on a valid input element or exits immediately if its idx is out of range.
 
-如果没有 if (idx < N) 边界检查，第二个 warp 会尝试处理 idx = 64，引发非法内存访问错误（例如 cudaErrorIllegalAddress）。边界检查确保每个线程要么处理一个有效的输入元素，要么在 idx 越界时立即退出。
+如果没有 if (idx < N) 边界检查，这些越界线程就会读写数组之外的内存。这是未定义行为：可能引发非法内存访问错误（例如 cudaErrorIllegalAddress），也可能悄无声息地破坏相邻的数据。边界检查确保每个线程要么处理一个有效的输入元素，要么在 idx 越界时立即退出。
 
 CUDA kernels execute asynchronously on the device without per‐thread exceptions; instead, any illegal operation (out-of-bounds access, misaligned access, etc.) sets a global fault flag for the entire launch. The host driver only checks that flag when you next call a synchronization or another CUDA API function, so errors surface lazily (e.g., as cudaErrorIllegalAddress or a generic launch failure).
 
@@ -526,7 +526,7 @@ CUDA 核函数在设备上异步执行，没有每线程的异常机制。任何
 
 This design keeps the GPU’s pipelines and interconnects fully occupied but requires you to explicitly synchronize and poll for errors on the host—usually with cudaGetLastError() and cudaDeviceSynchronize() immediately after kernel launches. This way, you catch faults as soon as they occur.
 
-这种设计让 GPU 的流水线和互连保持满负荷，但要求在主机上显式同步并检查错误，通常是在核函数启动后立即调用 cudaGetLastError() 和 cudaDeviceSynchronize()，以便在故障发生时及时捕获。
+这种设计让 GPU 的流水线和互连保持满负荷，但要求在主机上显式同步并检查错误，通常是在核函数启动后立即调用 cudaGetLastError() 和 cudaDeviceSynchronize()，以便在故障发生时及时捕获。不过，每次启动后都同步一般只在调试时这样做，生产代码中这样做会严重损害性能。
 
 You will see a bounds check in a lot of CUDA kernels. If you don’t see it, you should understand why it’s not there. It’s likely there in some fashion—or the CUDA kernel developer can somehow guarantee the illegal memory access error will never happen.
 
@@ -846,7 +846,7 @@ Here, again, is the full kernel (device) and invocation (host) code. This same p
 
 Standard cudaMalloc/cudaFree calls, as shown in the previous examples, are synchronous and relatively expensive. They require a full device synchronization (relatively slow) and involve OS-level calls like mmap/ioctl to manage GPU memory.
 
-前面示例中使用的标准 cudaMalloc/cudaFree 调用是同步的，开销相对较大：它们需要一次完整的设备同步（相对较慢），还要通过 mmap/ioctl 等操作系统级调用来管理 GPU 内存。
+前面示例中使用的标准 cudaMalloc/cudaFree 调用是同步的，开销相对较大：其中 cudaFree 会隐式同步整个设备（相对较慢），二者还可能通过 mmap/ioctl 等操作系统级调用来管理 GPU 内存。
 
 This OS-level interaction incurs kernel-space context switches and driver overhead, which makes them relatively slow compared to purely device-side operations. As such, it’s recommended to use the asynchronous versions, cudaMallocAsync and cudaFreeAsync, for more efficient memory allocations on the GPU.
 
@@ -928,7 +928,7 @@ Switching to cudaMallocAsync and cudaFreeAsync on dedicated streams and leveragi
 
 So far, we’ve been discussing memory allocations broadly at a high level and typically from global memory. These allocations come from a stream’s memory pool—including the default stream 0 memory pool.
 
-到目前为止，我们只是在较高层面上笼统地讨论内存分配，而且通常是从全局内存分配。这些分配来自某个流的内存池，包括默认的流 0 内存池。
+到目前为止，我们只是在较高层面上笼统地讨论内存分配，而且通常是从全局内存分配。其中的流序分配来自设备的内存池（包括默认内存池），在哪个流上分配只决定分配和释放的执行顺序。
 
 In reality, however, the GPU provides a multilevel memory hierarchy and helps balance capacity and speed. The hierarchy includes registers, shared memory, caches, global memory, and a specialized TMEM on Blackwell GPUs and beyond. TMEM, discussed in more detail in a bit, is a dedicated ~256 KB per-SM on-chip memory used by Blackwell’s 5th-generation Tensor Core instructions (tcgen05.*). It isn’t directly pointer-addressable from CUDA C++. Instead, data movement is orchestrated by TMA hardware (global memory ↔ SMEM) and tcgen05 Tensor Core data-movement instructions (SMEM ↔ TMEM implicitly using tensor descriptors.
 
@@ -1000,7 +1000,7 @@ On Blackwell, every thread begins its journey at the register file, a tiny on-SM
 
 Because reads and writes complete in a single cycle and contend with almost nothing else, register bandwidth can reach tens of terabytes per second per SM. However, if your kernel needs more registers—either through many thread-local variables or compiler temporaries—the overflow spills into local memory, mapped to off-chip DRAM, and incurs hundreds to over a thousand cycles of latency. This local memory is shown in Figure 6-12.
 
-寄存器读写在单个周期内完成，几乎没有争用，因此每个 SM 的寄存器带宽可达每秒数十 TB。然而，如果核函数需要更多寄存器（无论是由于大量线程局部变量还是编译器临时变量），超出的部分就会溢出到本地内存（映射到片外 DRAM），带来数百乃至上千个周期的延迟。本地内存如图 6-12 所示。
+寄存器读写在单个周期内完成，几乎没有争用，因此每个 SM 的寄存器带宽可达每秒数 TB，整块 GPU 合计可达每秒数百 TB。然而，如果核函数需要更多寄存器（无论是由于大量线程局部变量还是编译器临时变量），超出的部分就会溢出到本地内存（映射到片外 DRAM，虽然也会经过 L1/L2 缓存），缓存未命中时会带来数百乃至上千个周期的延迟。本地内存如图 6-12 所示。
 
 ![Figure 6-12. Local memory per thread](../images/figure-6-12.png)
 
@@ -1012,11 +1012,11 @@ Because reads and writes complete in a single cycle and contend with almost noth
 
 One step up is a unified L1/data cache and shared-memory block. This is 256 KB of on-SM SRAM per SM that you can dynamically split between user-managed shared memory (up to 228 KB per block) using cudaFuncSetAttribute() with cudaFuncAttributePreferredSharedMemoryCarveout to select the memory carveout on architectures like Blackwell with unified L1/Texture/Shared Memory. The maximum dynamic shared memory per block is 227 KB (CUDA reserves 1KB per block), and the total allocatable shared memory per SM is also bounded by this limit.
 
-再上一层是统一的 L1/数据缓存与共享内存块，即每个 SM 上 256 KB 的 SRAM，可以动态划分出用户管理的共享内存（每块最多 228 KB）。在 Blackwell 这类 L1/纹理/共享内存统一的架构上，可以用 cudaFuncSetAttribute() 配合 cudaFuncAttributePreferredSharedMemoryCarveout 选择划分比例（carveout）。每块最大动态共享内存为 227 KB（CUDA 为每块保留 1KB），且每 SM 可分配的共享内存总量也受此上限约束。
+再上一层是统一的 L1/数据缓存与共享内存块，即每个 SM 上 256 KB 的 SRAM，可以动态划分出用户管理的共享内存（每个 SM 最多 228 KB）。在 Blackwell 这类 L1/纹理/共享内存统一的架构上，可以用 cudaFuncSetAttribute() 配合 cudaFuncAttributePreferredSharedMemoryCarveout 选择划分比例（carveout）。每块最大动态共享内存为 227 KB（CUDA 为每块保留 1KB），且每 SM 可分配的共享内存总量也受此上限约束。
 
 Accesses here cost roughly 20–30 cycles, but if you design your thread blocks to avoid bank conflicts, you can achieve terabytes-per-second throughput. Thread-block shared memory is shown in Figure 6-13.
 
-这一级的访问大约需要 20–30 个周期，但如果设计线程块时避免了 bank 冲突，吞吐量可以达到每秒 TB 级。线程块共享内存如图 6-13 所示。
+这一级的访问大约需要 20–30 个周期，但如果设计线程块时避免了 bank 冲突，整块 GPU 的共享内存吞吐量合计可达每秒数十 TB。线程块共享内存如图 6-13 所示。
 
 ![Figure 6-13. Thread-block shared memory](../images/figure-6-13.png)
 
@@ -1028,7 +1028,7 @@ Accesses here cost roughly 20–30 cycles, but if you design your thread blocks 
 
 TMEM is a dedicated on-chip memory per SM (256 KB on Blackwell) used by Tensor Core–specific operations and instructions including unified matrix-multiply-accumulate and tcgen05, discussed in Chapter 10. It is not a normal pointer addressable space in CUDA C++. Instead, transfers are orchestrated with the Tensor Memory Accelerator (TMA) using descriptors. This frees the developer from having to manually manage data flow with the Tensor Cores. Some arithmetic operands, for instance, reside in shared memory, while the accumulator resides in TMEM. TMA is then responsible for moving the data between global memory, shared memory, and TMEM memory to perform the computations.
 
-TMEM 是每个 SM 上的专用片上内存（Blackwell 上为 256 KB），供 Tensor Core 专属的运算与指令使用，包括 unified matrix-multiply-accumulate 和 tcgen05（详见第 10 章）。它不是 CUDA C++ 中普通的可用指针寻址的空间，传输由 Tensor Memory Accelerator（TMA）借助描述符编排，开发者因此无需手动管理与 Tensor Core 之间的数据流。例如，某些算术操作数驻留在共享内存中，累加器驻留在 TMEM 中，由 TMA 负责在全局内存、共享内存与 TMEM 之间搬运数据以完成计算。
+TMEM 是每个 SM 上的专用片上内存（Blackwell 上为 256 KB），供 Tensor Core 专属的运算与指令使用，包括 unified matrix-multiply-accumulate 和 tcgen05（详见第 10 章）。它不是 CUDA C++ 中普通的可用指针寻址的空间，需要用 tcgen05 系列指令分配和访问。全局内存与共享内存之间的搬运由 Tensor Memory Accelerator（TMA）借助描述符完成，共享内存、TMEM 与寄存器之间的搬运则由 tcgen05.cp、tcgen05.ld 等指令完成。例如，某些算术操作数驻留在共享内存中，累加器驻留在 TMEM 中。开发者通常借助 CUTLASS 等库使用这些机制，不必手写全部数据流。
 
 *Constant memory cache*
 
@@ -1048,7 +1048,7 @@ Divergent reads serialize across lanes. It’s perfect for sharing small lookup 
 
 Beyond on-chip SRAM sits the L2 cache, a 126 MB GPU-wide buffer that glues all SMs to off-chip HBM3e. With latencies near 200 cycles and aggregate bandwidth in the tens of terabytes per second, L2 absorbs spillover from L1.
 
-片上 SRAM 之外是 L2 缓存，这是一块 126 MB、全 GPU 共享的缓冲区，把所有 SM 与片外 HBM3e 连接起来。L2 的延迟接近 200 个周期，聚合带宽达每秒数十 TB，负责承接 L1 容纳不下的数据。
+片上 SRAM 之外是 L2 缓存，这是一块 126 MB、全 GPU 共享的缓冲区，把所有 SM 与片外 HBM3e 连接起来。L2 的延迟接近 200 个周期，聚合带宽数倍于 HBM，负责承接 L1 容纳不下的数据。
 
 With the L2, data is fetched by one thread block and reused by other thread blocks without revisiting DRAM. To maximize L2’s benefits, structure your global loads into 128-byte, coalesced transactions that map cleanly to cache lines. We’ll show how to do this in a bit.
 
@@ -1064,7 +1064,7 @@ With the L2, data is fetched by one thread block and reused by other thread bloc
 
 The global memory tier, local spill space and HBM, live off-chip. Any spilled registers or oversized automatic arrays reside in local memory, paying full DRAM latency (hundreds to more than 1,000 cycles) despite HBM3e’s ~8 TB/s bandwidth.
 
-全局内存这一级（包括本地溢出空间与 HBM）位于片外。溢出的寄存器或过大的自动数组都驻留在本地内存中，尽管 HBM3e 带宽高达 ~8 TB/s，访问它们仍要承受完整的 DRAM 延迟（数百乃至一千多个周期）。
+全局内存这一级（包括本地溢出空间与 HBM）位于片外。溢出的寄存器或过大的自动数组都驻留在本地内存中，尽管 HBM3e 带宽高达 ~8 TB/s，访问它们时如果未命中缓存，仍要承受完整的 DRAM 延迟（数百乃至一千多个周期）。
 
 For Blackwell, the HBM3e tier provides up to 180 GB of device-wide storage at ~8 TB/s total. However, its high latency makes it the slowest link in the chain. Per-device global memory is shown in Figure 6-14.
 
@@ -1108,7 +1108,7 @@ While accessing Unified Memory is super developer-friendly, it can cause unwante
 
 On traditional PCIe or early NVLink systems, those migrations travel at relatively low bandwidth—often making on-fault transfers slower than a manual cudaMemcpy. But on Grace Hopper and Grace Blackwell Superchips, the NVLink-C2C fabric delivers up to ~900 GB/s between the CPU’s HBM and the GPU’s HBM3e. As such, page-fault–driven migrations come far closer to device-native speed—although they still carry nonzero latency.
 
-在传统 PCIe 或早期 NVLink 系统上，这类迁移的带宽相对较低，缺页触发的传输往往比手动 cudaMemcpy 还慢。但在 Grace Hopper 与 Grace Blackwell Superchip 上，NVLink-C2C 结构在 CPU 的 HBM 与 GPU 的 HBM3e 之间提供最高 ~900 GB/s 的带宽，因此缺页驱动的迁移速度更接近设备原生水平，尽管延迟仍不为零。
+在传统 PCIe 或早期 NVLink 系统上，这类迁移的带宽相对较低，缺页触发的传输往往比手动 cudaMemcpy 还慢。但在 Grace Hopper 与 Grace Blackwell Superchip 上，NVLink-C2C 结构在 CPU 的 LPDDR5X 内存与 GPU 的 HBM 之间提供最高 ~900 GB/s 的带宽，因此缺页驱动的迁移速度更接近设备原生水平，尽管延迟仍不为零。
 
 That said, any unexpected page-fault during a kernel launch will stall the GPU while the runtime moves the needed page into place. To avoid those “surprise” stalls, you can prefetch memory in advance with cudaMemPrefetchAsync(), as shown in Figure 6-17.
 
@@ -1682,7 +1682,7 @@ If you run only nsys, you may miss fine-grained kernel inefficiencies. And if ru
 
 > Other profiling tools may label these metrics differently. For example, Nsight Systems reports overall “GPU Utilization,” while Nsight Compute provides a per-kernel “SM Active %” metric—but both reflect how fully the GPU’s SMs were occupied by active warps.
 
-> 其他剖析工具对这些指标的命名可能不同。例如，Nsight Systems 报告的是整体的“GPU Utilization”，Nsight Compute 提供的是每个核函数的“SM Active %”，但两者都反映了 GPU 的 SM 被活跃 warp 占用的程度。
+> 其他剖析工具对这些指标的命名可能不同。例如，Nsight Systems 报告的是整体的“GPU Utilization”，Nsight Compute 提供的是每个核函数的“SM Active %”，两者反映的都是 SM 的繁忙程度，与衡量活跃 warp 数量的占用率并不是同一个指标。
 
 As expected, moving from a single-thread, single-warp implementation to a fully parallel, multiwarp implementation improves occupancy from 1.3% to ~38.7% on average. This reduces the runtime by about 22× from 48.21 ms down to 2.17 ms.
 
@@ -1924,7 +1924,7 @@ Let’s consider a simple example to illustrate why arithmetic intensity matters
 
 Compare this to a GPU’s ridge point of 10 FLOPs per byte (10 FLOPs = ~80 TFLOPs ÷ 8 TB/s). This float-add kernel’s ridge point of 0.083 is orders of magnitude to the left (memory-bound side) of the roofline. This is more than 100× below that threshold, so it cannot keep the arithmetic logic units (ALUs) busy. This kernel is in the memory-bound regime, where performance is dominated by memory stalls rather than compute. Figure 6-21 shows a representative of the roofline model for Blackwell, including peak compute performance (horizontal line at ~80 FLOPs/sec) and peak memory bandwidth (diagonal line corresponding to 8 TB/s).
 
-将其与某 GPU 的脊点 10 FLOPs per byte（10 FLOPs = ~80 TFLOPs ÷ 8 TB/s）相比，这个浮点加法核函数的算术强度 0.083 位于 Roofline 脊点左侧（访存受限一侧）很远的位置，比阈值低 100× 以上，因此无法让算术逻辑单元（ALU）保持忙碌。这个核函数处于访存受限区间，性能主要受内存停顿而非计算的制约。图 6-21 展示了一个具有代表性的 Blackwell Roofline 模型，包括峰值算力（位于 ~80 FLOPs/sec 的水平线）和峰值内存带宽（对应 8 TB/s 的斜线）。
+将其与某 GPU 的脊点 10 FLOPs per byte（10 FLOPs = ~80 TFLOPs ÷ 8 TB/s）相比，这个浮点加法核函数的算术强度 0.083 位于 Roofline 脊点左侧（访存受限一侧）很远的位置，比阈值低 100× 以上，因此无法让算术逻辑单元（ALU）保持忙碌。这个核函数处于访存受限区间，性能主要受内存停顿而非计算的制约。图 6-21 展示了一个具有代表性的 Blackwell Roofline 模型，包括峰值算力（位于 ~80 TFLOP/s 的水平线）和峰值内存带宽（对应 8 TB/s 的斜线）。
 
 Here, we see that the ridge point for the Blackwell GPU is the sustained FLOPs/sec divided by the sustained HBM bandwidth. Here, it’s the intersection point shown at 10 FLOPs/byte. Our example kernel’s arithmetic intensity is to the left along the slanted, memory-bandwidth diagonal at 0.083 FLOPs/byte. As such, this kernel lies on the slanted, memory-bandwidth ceiling of the roofline. This confirms that it is memory bound.
 
@@ -1952,11 +1952,11 @@ For example, Blackwell supports FP8 Tensor Cores (1 byte per value), which doubl
 
 A single 128-byte memory transaction can carry 32 FP32, 64 FP16, 128 FP8, or 256 FP4 values. Blackwell introduces hardware decompression to accelerate compressed model weights. For instance, models can be stored compressed in HBM, even beyond FP4 compression, and the hardware can decompress the weights on the fly. This effectively increases the usable memory bandwidth further when reading those weights.
 
-单次 128 字节的内存事务可以承载 32 个 FP32、64 个 FP16、128 个 FP8 或 256 个 FP4 值。Blackwell 引入了硬件解压，以加速压缩后的模型权重。例如，模型可以压缩存储在 HBM 中（压缩程度甚至可以超过 FP4），由硬件在读取时即时解压，从而在读取权重时进一步提高有效的内存带宽。
+单次 128 字节的内存事务可以承载 32 个 FP32、64 个 FP16、128 个 FP8 或 256 个 FP4 值。Blackwell 还引入了硬件解压引擎，不过它主要面向 LZ4、Snappy、Deflate 等通用压缩格式（例如数据分析和数据加载场景），并不用于矩阵乘法时即时解压模型权重。对模型权重而言，减少读取的字节数主要靠低精度格式本身：FP8、FP4 等格式可以直接由 Tensor Core 处理，INT4 等仅权重量化格式则通常在核函数中由软件反量化。
 
 As such, Blackwell has an architecture advantage for memory-bound workloads like transformer-based token generation. Weights are stored in a compressed 4-bit or 2-bit scheme and decompressed by hardware at load time and cast to FP16/FP32 for higher-precision aggregations and computations. This shows how lower precision can reduce the amount of data transferred, increase arithmetic intensity for your kernel, and improve overall memory throughput for your workload.
 
-因此，对于基于 transformer 的 token 生成这类访存受限的工作负载，Blackwell 具有架构优势：权重以 4 位或 2 位压缩方案存储，加载时由硬件解压，再转换为 FP16/FP32，进行更高精度的聚合与计算。这说明了更低的精度如何减少传输的数据量、提高核函数的算术强度，并改善工作负载的整体内存吞吐量。
+因此，对于基于 transformer 的 token 生成这类访存受限的工作负载，低精度格式能直接降低权重的读取量。权重以 FP4 或 4 位量化等格式存储，Blackwell 的 Tensor Core 可以直接处理 FP4（NVFP4），其他量化格式则在核函数中反量化为 FP16/BF16 后再参与计算，累加通常使用 FP32。这说明了更低的精度如何减少传输的数据量、提高核函数的算术强度，并改善工作负载的整体内存吞吐量。
 
 For memory-bound workloads, the goal is to push the kernel’s operational point to the right on the roofline to increase its arithmetic intensity and move closer to becoming compute bound. By moving closer to the compute-bound regime, your kernel can better exploit the GPU’s full floating-point horsepower.
 
@@ -1964,7 +1964,7 @@ For memory-bound workloads, the goal is to push the kernel’s operational point
 
 > Transformer-based models (e.g., LLMs) can be both compute bound and memory bound in different phases. For example, attention layers (prefill phase) are typically compute bound, while matrix multiplications (decode phase) are often memory bound. We will discuss this more in Chapters 15–18 when we dive deep into inference.
 
-> 基于 transformer 的模型（例如 LLM）在不同阶段可能受计算限制，也可能受访存限制。例如，注意力层（预填充阶段）通常受计算限制，矩阵乘法（解码阶段）则往往受访存限制。第 15–18 章深入探讨推理时会进一步讨论。
+> 基于 transformer 的模型（例如 LLM）在不同阶段可能受计算限制，也可能受访存限制。例如，预填充阶段通常受计算限制，解码阶段（包括其中的矩阵乘法和注意力）则往往受访存限制。第 15–18 章深入探讨推理时会进一步讨论。
 
 When a kernel is memory bound, Nsight Compute will report very high DRAM bandwidth utilization alongside low achieved compute metrics such as low ALU utilization. This indicates that warps spend most of their time stalled on memory accesses.
 
@@ -2004,11 +2004,11 @@ If you expect overlap but see the copies and kernels running sequentially versus
 
 When you suspect a kernel is starved for data, start by running it under Nsight Compute and Nsight Systems. In Nsight Compute you’ll see the global load efficiency metric drop. This signals that your DRAM requests aren’t being satisfied quickly enough. At the same time, the Nsight Systems timeline will reveal idle stretches between kernel launches as the GPU waits on data transfers.
 
-怀疑某个核函数缺少数据时，先在 Nsight Compute 和 Nsight Systems 下运行它。Nsight Compute 中的全局加载效率（global load efficiency）指标会下降，说明 DRAM 请求没有得到足够快的响应。同时，Nsight Systems 时间线会显示核函数启动之间，GPU 等待数据传输时的空闲时段。
+怀疑某个核函数缺少数据时，先在 Nsight Compute 和 Nsight Systems 下运行它。在 Nsight Compute 中会看到大量 warp 停顿在等待全局内存加载上（long scoreboard 停顿），说明 DRAM 请求没有得到足够快的响应。同时，Nsight Systems 时间线会显示核函数启动之间，GPU 等待数据传输时的空闲时段。
 
 Once you’ve applied the memory-hierarchy optimizations from this chapter, those idle gaps will all but disappear, and Nsight Compute will show memory pipe utilization percentage climbing toward its peak. You’ll also see a corresponding jump in end-to-end kernel throughput.
 
-应用本章介绍的内存层级优化后，这些空闲间隙几乎会全部消失，Nsight Compute 显示的内存管线利用率也会向峰值攀升，端到端的核函数吞吐量随之大幅提高。
+应用本章介绍的内存层级优化后，这些空闲间隙几乎会全部消失，Nsight Compute 显示的内存流水线利用率也会向峰值攀升，端到端的核函数吞吐量随之大幅提高。
 
 > Always measure after each change. Profiling tools will confirm if an optimization actually reduces memory stalls or not.
 
@@ -2084,7 +2084,7 @@ CUDA 托管内存（统一内存）简化了编程，但可能引发隐式的页
 
 Arithmetic intensity (FLOPS per byte) determines whether a kernel is memory bound or compute bound. Use lower precision (FP16/FP8/FP4 and hardware decompression) to boost FLOPS/byte ratio and push kernels toward the compute roofline. Profile with Nsight Compute (per-kernel metrics) and Nsight Systems (timeline) to identify and eliminate memory stalls. Using TMEM with Blackwell unified matrix-multiply-accumulate (UMMA) can shift kernels from memory-bound to compute-bound when combined with FP8 and FP4. We’ll cover UMMA in more detail in Chapter 10.
 
-算术强度（每字节的 FLOPS）决定了核函数是访存受限还是计算受限。使用更低精度（FP16/FP8/FP4 以及硬件解压）提高 FLOPS/byte 比值，可以把核函数推向计算屋顶线。用 Nsight Compute（每个核函数的指标）和 Nsight Systems（时间线）进行剖析，找出并消除内存停顿。在 Blackwell 上，将 TMEM 与统一矩阵乘累加（unified matrix-multiply-accumulate，UMMA）结合，再配合 FP8 和 FP4，可以把核函数从访存受限转变为计算受限。我们将在第 10 章更详细地介绍 UMMA。
+算术强度（每字节的 FLOPS）决定了核函数是访存受限还是计算受限。使用更低精度（FP16/FP8/FP4）减少每次运算的字节数、提高 FLOPS/byte 比值，可以把核函数推向计算屋顶线。用 Nsight Compute（每个核函数的指标）和 Nsight Systems（时间线）进行剖析，找出并消除内存停顿。在 Blackwell 上，将 TMEM 与统一矩阵乘累加（unified matrix-multiply-accumulate，UMMA）结合，再配合 FP8 和 FP4，可以把核函数从访存受限转变为计算受限。我们将在第 10 章更详细地介绍 UMMA。
 
 ## Conclusion
 
