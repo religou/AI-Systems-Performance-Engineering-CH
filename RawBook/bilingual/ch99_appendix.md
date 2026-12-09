@@ -228,7 +228,7 @@ _采用现代的集合通信算法_ 使用针对 NVSwitch 优化的最新版 NVI
 
 *Consider fine-grained parallelism* With full-bandwidth all-to-all connectivity, consider fine-grained model parallelism that wasn’t feasible before. For example, layer-wise parallelism or tensor parallelism across many GPUs can be efficient when each GPU has 1.8 TB/s bidirectional throughput to every other. Previously, one might avoid excessive cross-GPU communication, but NVL72 allows aggressive partitioning of work without hitting network limits.
 
-_考虑细粒度的并行_ 有了全带宽的全互连，就可以考虑过去不可行的细粒度模型并行。例如，每块 GPU 与其他每块 GPU 之间都有 1.8 TB/s 的双向带宽时，在许多 GPU 上做逐层并行或张量并行都可以很高效。过去人们会尽量避免过多的跨 GPU 通信，而 NVL72 允许激进地切分工作，也不会触及网络的上限。
+_考虑细粒度的并行_ 有了全带宽的全互连，就可以考虑过去不可行的细粒度模型并行。例如，每块 GPU 都能以 1.8 TB/s 的双向带宽与任意一块 GPU 通信时（这是每块 GPU 的总带宽，同时与多个对端通信时要分摊），在许多 GPU 上做逐层并行或张量并行都可以很高效。过去人们会尽量避免过多的跨 GPU 通信，而 NVL72 允许激进地切分工作，也不会触及网络的上限。
 
 *Monitor for saturation* Although NVL72 is extremely fast, keep an eye on link utilization in profiling. If your application somehow saturates the NVSwitch using extreme all-to-all operations, for example, you might need to throttle communication by aggregating gradients, etc. Use NVIDIA’s tools or NVSwitch telemetry to verify that communications are within the NVLink capacity, and adjust patterns if needed. For instance, you can stagger all-to-all exchanges to avoid network contention. DCGM exposes NVLink counters that can help verify link balance and detect hotspots during collectives.
 
@@ -404,7 +404,7 @@ _在可用时使用客户端缓存_ 充分利用各种缓存层。使用 NFS 时
 
 *Compress data wisely* Store the dataset compressed if I/O is the bottleneck, but use lightweight compression, such as LZ4 or Zstd fast mode. This trades some CPU to reduce I/O volume. If the CPU becomes the bottleneck due to decompression, consider multithreaded decompression or offloading to accelerators. Also, overlap decompression with reading by using one thread to read compressed data and another thread to decompress the data in parallel. Modern GPUs can perform on-the-fly data decompression using GPU computing resources (or specialized decoders for image/visual data) when paired with GPUDirect Storage and the cuFile I/O stack.
 
-_合理地压缩数据_ 如果 I/O 是瓶颈，就以压缩形式存储数据集，但要使用 LZ4 或 Zstd 快速模式等轻量级压缩，用少量 CPU 换取更少的 I/O 数据量。如果解压让 CPU 成为瓶颈，可以考虑多线程解压，或把解压卸载到加速器上。还可以让一个线程读取压缩数据、另一个线程并行解压，让解压与读取重叠。现代 GPU 配合 GPUDirect Storage 和 cuFile I/O 栈，可以利用 GPU 的计算资源（或针对图像/视频数据的专用解码器）实时解压数据。
+_合理地压缩数据_ 如果 I/O 是瓶颈，就以压缩形式存储数据集，但要使用 LZ4 或 Zstd 快速模式等轻量级压缩，用少量 CPU 换取更少的 I/O 数据量。如果解压让 CPU 成为瓶颈，可以考虑多线程解压，或把解压卸载到加速器上。还可以让一个线程读取压缩数据、另一个线程并行解压，让解压与读取重叠。现代 GPU 可以借助 nvCOMP 等库，利用 GPU 的计算资源实时解压数据（Blackwell 还集成了硬件解压引擎，图像/视频数据则可以交给专用的硬件解码器），再配合 GPUDirect Storage 和 cuFile 直接把压缩数据读进 GPU 内存。
 
 *Measure throughput and eliminate bottlenecks* Continuously monitor the data pipeline’s throughput. If GPUs aren’t near 100% utilization and you suspect input lag, measure how many MB/s you’re reading from disk and how busy the data loader cores are. Tools like dstat or NVIDIA’s DCGM can reveal if GPUs are waiting on data. Systematically tune each component by bumping up prefetch buffers, increasing network buffer sizes, optimizing disk RAID settings, etc. Do this until the input pipeline can feed data as fast as GPUs consume it. Often, these optimizations raise GPU utilization from ~70% to > 95% on the same hardware by removing I/O stalls.
 
@@ -732,7 +732,7 @@ Specifically, use mixed precision (BF16/FP16) and Tensor Cores for big gains, ad
 
 *Fuse scaling and computing operations when possible* When using lower precision, remember to fuse operations to retain accuracy. For example, Blackwell’s FP4 “microscaling” suggests keeping a scale per group of values. Incorporate these fused operations by scaling and computing in one pass—rather than using separate passes, which could cause precision loss. Many of these are handled by existing libraries, so just use them rather than implementing them from scratch.
 
-*在可能时融合缩放与计算操作* 使用更低的精度时，记得融合运算以保持准确率。例如，Blackwell 的 FP4“微缩放（microscaling）”要求为每组数值保留一个缩放因子。应在一趟计算中同时完成缩放和运算，而不是分成多趟，否则可能造成精度损失。现有的库已经处理了其中的很多情况，直接使用即可，不必从头实现。
+*在可能时融合缩放与计算操作* 使用更低的精度时，缩放因子要和运算一起处理。例如，Blackwell 的 FP4“微缩放（microscaling）”为每一小组数值（NVFP4 为 16 个）保留一个缩放因子，Tensor Core 的块缩放 MMA 指令会在累加过程中直接应用这些因子。如果先用单独的核函数把数据反量化成 FP16/BF16 再计算，结果不会更准，却要多一趟内存读写，也用不上 FP4 的算力；如果只在累加之后统一乘一个缩放因子，又无法表达逐块的缩放，会损失精度。现有的库已经处理了其中的很多情况，直接使用即可，不必从头实现。
 
 ## Advanced Tuning Strategies and Algorithmic Tricks
 
@@ -752,7 +752,7 @@ Specifically, autotune kernel and layer parameters, swap in fused/FlashAttention
 
 *Use kernel fusion in ML workloads* Utilize fused kernels provided by deep learning libraries. For example, enabling fused optimizers will fuse elementwise ops like weight update, momentum, etc. This will also use fused multihead attention implementations and fused normalization kernels. NVIDIA’s libraries and some open source projects like Transformer Engine and FasterTransformer provide fused operations for common patterns, such as fused LayerNorm + dropout. These reduce launch overhead and use memory more efficiently.
 
-*在机器学习工作负载中使用核函数融合* 利用深度学习库提供的融合核函数。例如，启用融合优化器会把权重更新、动量计算等逐元素运算融合在一起；还可以使用融合的多头注意力实现和融合的归一化核函数。NVIDIA 的库和一些开源项目（如 Transformer Engine 和 FasterTransformer）为常见模式提供了融合运算，例如融合的 LayerNorm + dropout。这些融合可以减少启动开销，更高效地使用内存。
+*在机器学习工作负载中使用核函数融合* 利用深度学习库提供的融合核函数。例如，启用融合优化器会把权重更新、动量计算等逐元素运算融合在一起；还可以使用融合的多头注意力实现和融合的归一化核函数。NVIDIA 的库和一些开源项目（如 Transformer Engine，以及已由 TensorRT-LLM 接替的 FasterTransformer）为常见模式提供了融合运算，例如融合的 LayerNorm + dropout。这些融合可以减少启动开销，更高效地使用内存。
 
 *Utilize memory-efficient attention like FlashAttention* Integrate advanced algorithms like FlashAttention for transformer models. FlashAttention computes attention in a tiled, streaming fashion to avoid materializing large intermediate matrices, drastically reducing memory usage and increasing speed—especially for long sequences. Replacing the standard attention with FlashAttention can improve both throughput and memory footprint, allowing larger batch sizes or sequence lengths on the same hardware.
 
@@ -900,7 +900,7 @@ Specifically, disaggregate prefill and decode across devices, continuously pool 
 
 *Disaggregate inference pipelines* Separate the inference workflow into distinct phases, including the “prefill” phase that processes the input prompt through all model layers, and the iterative “decode” phase that generates outputs token by token. Allocate these phases to different resources to allow for independent scaling. This two-stage approach prevents faster tasks from being bottlenecked by slower ones. For large language models, one strategy is to run the full model to encode the prompt, then handle autoregressive decoding on a stage-wise basis, possibly with specialized workers for each phase. By disaggregating the pipeline, you ensure that GPUs continuously work on the portion of the task they’re most efficient at, avoiding head-of-line blocking, where one long generation stalls others behind it.
 
-*分离推理流水线* 把推理工作流拆成不同的阶段，包括让输入提示经过所有模型层的“prefill”阶段，以及逐个 token 生成输出的迭代式“decode”阶段，并把这些阶段分配到不同的资源上，以便独立扩展。这种两阶段的方式可以防止较快的任务被较慢的任务拖住。对于大语言模型，一种策略是先运行完整的模型编码提示，再按阶段处理自回归解码，可能为每个阶段配备专用的 worker。分离流水线后，GPU 可以持续处理自己最擅长的那部分任务，避免队头阻塞，即一次长时间的生成拖住排在后面的其他请求。
+*分离推理流水线* 把推理工作流拆成不同的阶段，包括让输入提示经过所有模型层的“prefill”阶段，以及逐个 token 生成输出的迭代式“decode”阶段，并把这些阶段分配到不同的资源上，以便独立扩展。这种两阶段的方式可以防止较快的任务被较慢的任务拖慢。对于大语言模型，一种策略是先运行完整的模型编码提示，再按阶段处理自回归解码，可能为每个阶段配备专用的 worker。分离流水线后，GPU 可以持续处理自己最擅长的那部分任务，避免队头阻塞，即一个很长的 prefill（或一次长时间的生成）挡住排在后面的其他请求。
 
 *Use continuous batch processing for LLMs* Move beyond simple request batching and use continuous batching strategies to maximize throughput under heavy loads. Traditional dynamic batching groups incoming requests and processes them as a batch to improve GPU utilization. Continuous batching takes this further by dynamically merging and splitting sequences of tokens across requests in real time. Systems like vLLM implement token pooling, where as soon as any thread is ready to generate the next token, it gets grouped with other ready threads to form a new batch. This approach keeps the GPU at high occupancy at all times and drastically reduces idle periods. The result is significantly higher token throughput and better latency consistency, especially when serving many concurrent users with varying sequence lengths.
 
