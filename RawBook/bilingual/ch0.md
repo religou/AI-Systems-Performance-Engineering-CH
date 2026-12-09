@@ -158,7 +158,7 @@ And to my close family (Ann Marie, Meredith, Tommy, and Conor), whose continuous
 
 And in a somewhat peculiar way, I’d like to also thank my car, Little Red Whiting Hood (Figure P-1). You are a complex, multidisciplinary system of highly tuned hardware and software. I’ve had you since I started this San Francisco journey more than 15 years ago. Every time I drive you, you remind me why I became an engineer. In relative GPU generations, you would be the NVIDIA Ampere A100—a timeless classic built by multidisciplinary engineers using the highest-performance components available at that time. And while you were originally designed for air cooling (Luftkühlung), you understand that water cooling (Wasserkühlung) is required for maximum performance. Your creator has stubbornly and relentlessly pushed your physical engineering limits generation after generation. Your turbos are like Tensor Cores, which get both moody and hot when pushed too hard. I’ll never get rid of you.
 
-说来或许有点古怪，我还想感谢我的爱车——“小红帽”（Little Red Whiting Hood，图 P-1）。你是一个复杂的多学科系统，由精密调校的硬件和软件构成。自 15 年多前我开启这段旧金山之旅起，你就一直陪伴着我。每次驾驶你，你都会提醒我当初为何要成为一名工程师。若以 GPU 世代来类比，你相当于 NVIDIA Ampere A100——一款由多学科工程师用当时最高性能的部件打造的不朽经典。尽管你最初是为风冷（Luftkühlung）而设计的，但你也明白，要榨取最高性能就必须上水冷（Wasserkühlung）。你的缔造者一代又一代，执拗而不懈地挑战着你在物理工程上的极限。你的涡轮就像 Tensor Core（张量核心），一旦被逼得太狠，就会既闹脾气又发烫。我永远不会舍弃你。
+说来或许有点古怪，我还想感谢我的爱车——“小红帽”（Little Red Whiting Hood，图 P-1）。你是一个复杂的多学科系统，由精密调校的硬件和软件构成。自 15 年多前我开启这段旧金山之旅起，你就一直陪伴着我。每次驾驶你，你都会提醒我当初为何要成为一名工程师。若以 GPU 世代来类比，你相当于 NVIDIA Ampere A100——一款由多学科工程师用当时最高性能的部件打造的不朽经典。尽管你最初是为风冷（Luftkühlung）而设计的，但你也明白，要发挥最高性能就必须上水冷（Wasserkühlung）。你的缔造者一代又一代，执拗而不懈地挑战着你在物理工程上的极限。你的涡轮就像 Tensor Core（张量核心），一旦被逼得太狠，就会既闹脾气又发烫。我永远不会舍弃你。
 
 And as the lyrics in the classic Phish song, “Contact,” say:
 
